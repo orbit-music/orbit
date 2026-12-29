@@ -1,0 +1,234 @@
+//! Connecting with a login: who it belongs to and, with Premium, a player.
+
+use std::time::Duration;
+
+use librespot_connect::{ConnectConfig, Spirc};
+use librespot_core::{
+    Session, SessionConfig, authentication::Credentials, cache::Cache, config::DeviceType,
+    spclient::SpClientResult,
+};
+use librespot_playback::{
+    audio_backend,
+    config::{AudioFormat, PlayerConfig},
+    mixer::{self, MixerConfig},
+};
+use serde::Deserialize;
+use tokio::{sync::oneshot, time::timeout};
+
+use super::{Error, Events, Library, Login, Player, ProfileEditor, Sound, player, runtime};
+
+/// The profile is a nicety, so a slow answer does not hold up signing in.
+const PROFILE_PATIENCE: Duration = Duration::from_secs(10);
+/// Spotify says what kind of account it is just after connecting.
+const ACCOUNT_TYPE_PATIENCE: Duration = Duration::from_secs(5);
+const SESSION_CHECK_INTERVAL: Duration = Duration::from_secs(1);
+
+pub struct Connection {
+    /// The login to save. It lasts, unlike the one a sign-in returns.
+    pub login: Login,
+    pub profile: Profile,
+    pub profile_editor: ProfileEditor,
+    pub library: Library,
+    /// Absent without Premium, which Spotify requires for playing music in other apps.
+    pub playback: Option<(Player, Events)>,
+    /// Resolves when the connection is over. Dropping it ends the connection.
+    pub closed: oneshot::Receiver<()>,
+}
+
+pub struct Profile {
+    pub name: String,
+    /// An encoded image.
+    pub picture: Option<Vec<u8>>,
+}
+
+/// Connects, with the player starting out with this sound and `volume` (0 to 1).
+pub async fn connect(login: Login, sound: Sound, volume: f32) -> Result<Connection, Error> {
+    runtime::spawn(async move {
+        let config = SessionConfig {
+            device_id: login.device_id.clone(),
+            ..Default::default()
+        };
+        let cache = Cache::new(None::<&str>, None, None, None)?.with_memory_credentials();
+        let session = Session::new(config, Some(cache.clone()));
+        session.connect(login.credentials, true).await?;
+        let (ended, closed) = oneshot::channel();
+        tokio::spawn(watch(session.clone(), ended));
+
+        let credentials = cache
+            .credentials()
+            .ok_or_else(|| Error::Unavailable("Spotify returned no login".into()))?;
+        let playback = if has_premium(&session).await {
+            Some(start_player(&session, credentials.clone(), sound, volume).await?)
+        } else {
+            None
+        };
+        Ok(Connection {
+            login: Login {
+                device_id: login.device_id,
+                credentials,
+            },
+            profile: profile(&session).await,
+            profile_editor: ProfileEditor::new(session.clone()),
+            library: Library::new(session),
+            playback,
+            closed,
+        })
+    })
+    .await
+}
+
+/// Reports when the session is over, and ends it once nobody waits for that anymore.
+async fn watch(session: Session, mut ended: oneshot::Sender<()>) {
+    while !session.is_invalid() {
+        tokio::select! {
+            _ = tokio::time::sleep(SESSION_CHECK_INTERVAL) => {}
+            _ = ended.closed() => {
+                // Leaves the player a moment to tell Spotify it is going.
+                tokio::time::sleep(SESSION_CHECK_INTERVAL).await;
+                session.shutdown();
+            }
+        }
+    }
+    let _ = ended.send(());
+}
+
+/// Makes the app one of the person's Spotify devices.
+async fn start_player(
+    session: &Session,
+    credentials: Credentials,
+    sound: Sound,
+    volume: f32,
+) -> Result<(Player, Events), Error> {
+    let mixer = mixer::find(None).expect("the software mixer is built in")(MixerConfig::default())?;
+    mixer.set_volume(player::to_volume(volume));
+    let output = audio_backend::find(None).expect("an audio backend is built in");
+    let engine = librespot_playback::player::Player::new(
+        PlayerConfig {
+            bitrate: sound.quality.into(),
+            normalisation: sound.even_volume,
+            ..Default::default()
+        },
+        session.clone(),
+        mixer.get_soft_volume(),
+        move || output(None, AudioFormat::default()),
+    );
+    let events = player::events(engine.get_player_event_channel(), session.clone());
+
+    let device = ConnectConfig {
+        name: crate::NAME.into(),
+        device_type: DeviceType::Computer,
+        initial_volume: player::to_volume(volume),
+        ..Default::default()
+    };
+    let (spirc, running) = Spirc::new(
+        device,
+        session.clone(),
+        credentials,
+        engine.clone(),
+        mixer.clone(),
+    )
+    .await?;
+    tokio::spawn({
+        let session = session.clone();
+        async move {
+            running.await;
+            session.shutdown();
+        }
+    });
+    Ok((
+        Player::new(spirc, engine, mixer, session.username()),
+        events,
+    ))
+}
+
+/// Gives the benefit of the doubt when Spotify does not say in time. The player checks again.
+async fn has_premium(session: &Session) -> bool {
+    let answer = async {
+        loop {
+            if let Some(premium) = session.is_premium() {
+                return premium;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    timeout(ACCOUNT_TYPE_PATIENCE, answer).await.unwrap_or(true)
+}
+
+/// The person's name and picture, or just their username if Spotify does not give those.
+async fn profile(session: &Session) -> Profile {
+    let username = session.username();
+    let fetch = async {
+        let response = session
+            .spclient()
+            .get_user_profile(&username, Some(0), Some(0))
+            .await;
+        let details = parse_profile(response)?;
+        let picture = match details.picture_url() {
+            Some(url) => fetch_image(session, url).await,
+            None => None,
+        };
+        Ok::<_, Error>(Profile {
+            name: details.name.unwrap_or_else(|| username.clone()),
+            picture,
+        })
+    };
+    let problem = match timeout(PROFILE_PATIENCE, fetch).await {
+        Ok(Ok(profile)) => return profile,
+        Ok(Err(error)) => error,
+        Err(_) => Error::TimedOut,
+    };
+    log::warn!("Could not get the Spotify profile: {problem}");
+    Profile {
+        name: username,
+        picture: None,
+    }
+}
+
+pub(super) async fn fetch_image(session: &Session, url: &str) -> Option<Vec<u8>> {
+    match session.spclient().request_url(url).await {
+        Ok(bytes) => Some(bytes.to_vec()),
+        Err(error) => {
+            log::warn!("Could not get a picture: {error}");
+            None
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct ProfileDetails {
+    name: Option<String>,
+    image_url: Option<String>,
+}
+
+impl ProfileDetails {
+    fn picture_url(&self) -> Option<&str> {
+        self.image_url
+            .as_deref()
+            .filter(|url| url.starts_with("https://"))
+    }
+}
+
+fn parse_profile(response: SpClientResult) -> Result<ProfileDetails, Error> {
+    serde_json::from_slice(&response?).map_err(|error| Error::Unavailable(error.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(json: &'static str) -> ProfileDetails {
+        parse_profile(Ok(json.as_bytes().into())).unwrap()
+    }
+
+    #[test]
+    fn a_profile_may_lack_a_name_or_picture() {
+        let full = parse(
+            r#"{"uri":"spotify:user:u","name":"Someone","image_url":"https://i.scdn.co/image/a"}"#,
+        );
+        assert_eq!(full.name.as_deref(), Some("Someone"));
+        assert_eq!(full.picture_url(), Some("https://i.scdn.co/image/a"));
+
+        let bare = parse(r#"{"uri":"spotify:user:u","image_url":""}"#);
+        assert_eq!((bare.name.as_deref(), bare.picture_url()), (None, None));
+    }
+}

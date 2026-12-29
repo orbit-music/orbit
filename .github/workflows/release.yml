@@ -1,0 +1,48 @@
+# Builds the app and publishes it as a GitHub release when a version tag is pushed:
+#
+#   git tag v0.1.0
+#   git push origin v0.1.0
+#
+# The tag has to match the version in Cargo.toml.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  mac:
+    name: Mac app (Apple silicon)
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check that the tag matches Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::The tag is $TAG, but the version in Cargo.toml is $version."
+            exit 1
+          fi
+
+      - name: Update Rust
+        run: rustup update stable && rustup default stable
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Build the app
+        run: scripts/mac-app.sh
+
+      - name: Zip the app
+        run: ditto -c -k --keepParent "target/release/Orbit.app" "Orbit-Music-$TAG-mac.zip"
+
+      - name: Publish the release
+        run: gh release create "$TAG" "Orbit-Music-$TAG-mac.zip" --verify-tag --title "Orbit Music $TAG" --generate-notes

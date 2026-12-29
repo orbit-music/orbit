@@ -1,0 +1,54 @@
+[package]
+name = "orbit-music"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/orbit-music/orbit"
+
+# macOS shows this name in the Dock and the menu bar during `cargo run`.
+[[bin]]
+name = "Orbit"
+path = "src/main.rs"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+env_logger = { version = "0.11", default-features = false }
+gpui-kit = { version = "1.2.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+log = "0.4"
+protobuf = "3.7"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+uuid = { version = "1", features = ["v4"] }
+
+# Our fork of librespot. Its FORK.md says what is different.
+librespot-connect = { git = "https://github.com/orbit-music/orbit-librespot", branch = "orbit" }
+librespot-core = { git = "https://github.com/orbit-music/orbit-librespot", branch = "orbit" }
+librespot-metadata = { git = "https://github.com/orbit-music/orbit-librespot", branch = "orbit" }
+librespot-oauth = { git = "https://github.com/orbit-music/orbit-librespot", branch = "orbit" }
+librespot-playback = { git = "https://github.com/orbit-music/orbit-librespot", branch = "orbit", features = ["rodio-backend"] }
+librespot-protocol = { git = "https://github.com/orbit-music/orbit-librespot", branch = "orbit" }
+
+# For the Dock icon.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSImage", "NSResponder"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData"] }
+
+# Too slow without optimization: decrypting and decoding music, and resizing pictures.
+[profile.dev.package]
+aes = { opt-level = 3 }
+ctr = { opt-level = 3 }
+fdeflate = { opt-level = 3 }
+image = { opt-level = 3 }
+librespot-audio = { opt-level = 3 }
+librespot-playback = { opt-level = 3 }
+png = { opt-level = 3 }
+rodio = { opt-level = 3 }
+symphonia-bundle-flac = { opt-level = 3 }
+symphonia-bundle-mp3 = { opt-level = 3 }
+symphonia-codec-vorbis = { opt-level = 3 }
+symphonia-core = { opt-level = 3 }
+symphonia-format-ogg = { opt-level = 3 }
+zune-jpeg = { opt-level = 3 }

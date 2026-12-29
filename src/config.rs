@@ -1,0 +1,127 @@
+//! The folder the app keeps its files in.
+
+use std::{
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+};
+
+const FOLDER: &str = ".config/orbit-music";
+/// From when the app had other names, the latest first.
+const FORMER_FOLDERS: [&str; 2] = [".config/dense-music", ".config/music-client"];
+
+/// Moves the files to where they belong now that the app has another name.
+pub fn adopt_former_folder() {
+    let Some(home) = std::env::home_dir() else {
+        return;
+    };
+    for former in FORMER_FOLDERS {
+        if let Err(error) = move_folder(&home.join(former), &home.join(FOLDER)) {
+            log::error!("Could not move the settings and login: {error}");
+        }
+    }
+}
+
+/// Moves a folder, unless there is nothing to move or already something in its place.
+fn move_folder(from: &Path, to: &Path) -> io::Result<()> {
+    if from.exists() && !to.exists() {
+        fs::rename(from, to)?;
+    }
+    Ok(())
+}
+
+/// Where the file with this name is, whether it exists or not.
+pub fn path(name: &str) -> io::Result<PathBuf> {
+    let home = std::env::home_dir().ok_or(io::ErrorKind::NotFound)?;
+    Ok(home.join(FOLDER).join(name))
+}
+
+/// Reads a file, if it exists.
+pub fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Writes a file that only its owner can read.
+///
+/// It is replaced in one step, so a crash cannot leave half of it behind.
+pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    // Some people keep their settings elsewhere and only link to them from here.
+    let path = &fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    let draft = path.with_extension("draft");
+    remove(&draft)?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(&draft)?.write_all(bytes)?;
+    fs::rename(draft, path)
+}
+
+/// Removes a file, if it exists.
+pub fn remove(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_is_private_and_can_be_replaced_and_removed() {
+        let folder = std::env::temp_dir().join(format!("orbit-music-{}", std::process::id()));
+        let path = folder.join("file.json");
+        assert_eq!(read(&path).unwrap(), None);
+
+        for contents in [b"first", b"other"] {
+            write(&path, contents).unwrap();
+            assert_eq!(read(&path).unwrap().unwrap(), contents);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{PermissionsExt, symlink};
+            let mode = fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+
+            let link = folder.join("link.json");
+            symlink(&path, &link).unwrap();
+            write(&link, b"through the link").unwrap();
+            assert_eq!(read(&path).unwrap().unwrap(), b"through the link");
+            assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+            remove(&link).unwrap();
+        }
+
+        remove(&path).unwrap();
+        remove(&path).unwrap();
+        assert_eq!(read(&path).unwrap(), None);
+        fs::remove_dir(folder).unwrap();
+    }
+
+    #[test]
+    fn a_folder_moves_once_and_replaces_nothing() {
+        let base = std::env::temp_dir().join(format!("orbit-music-move-{}", std::process::id()));
+        let (old, new) = (base.join("old"), base.join("new"));
+        fs::create_dir_all(&base).unwrap();
+        move_folder(&old, &new).unwrap();
+        assert!(!new.exists());
+
+        write(&old.join("file"), b"kept").unwrap();
+        move_folder(&old, &new).unwrap();
+        assert!(!old.exists());
+        assert_eq!(read(&new.join("file")).unwrap().unwrap(), b"kept");
+
+        write(&old.join("file"), b"other").unwrap();
+        move_folder(&old, &new).unwrap();
+        assert_eq!(read(&new.join("file")).unwrap().unwrap(), b"kept");
+        fs::remove_dir_all(base).unwrap();
+    }
+}

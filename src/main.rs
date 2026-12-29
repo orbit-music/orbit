@@ -1,0 +1,34 @@
+//! Orbit Music, a desktop music client.
+//!
+//! Code is grouped by feature: [`player`], [`sidebar`], [`library`] and [`account`] each keep their
+//! own state, commands and views. [`home`] is the first page, [`search`] finds music, [`onboarding`]
+//! welcomes new people and [`settings`] is what can be changed about the app. [`spotify`] talks to
+//! Spotify and knows nothing of the interface. [`app`] starts everything and composes the window,
+//! [`theme`] colors it, [`ui`] holds the visual pieces more than one feature uses, and [`config`]
+//! keeps files.
+
+mod account;
+mod app;
+mod config;
+mod home;
+mod library;
+mod onboarding;
+mod player;
+mod search;
+mod settings;
+mod sidebar;
+mod spotify;
+mod theme;
+mod ui;
+
+/// What the app is called.
+const NAME: &str = "Orbit Music";
+
+fn main() {
+    // Problems only, unless RUST_LOG asks for more. GPUI Kit looks for a font that cannot exist on
+    // purpose, to see what a missing one looks like, and the text system warns about it.
+    let filter = env_logger::Env::default().default_filter_or("warn,gpui::text_system=error");
+    env_logger::Builder::from_env(filter).init();
+    config::adopt_former_folder();
+    app::run();
+}

@@ -1,0 +1,51 @@
+//! Every keyboard shortcut in the app.
+
+use gpui_kit::{App, KeyBinding};
+
+use super::menus::Quit;
+use crate::{
+    player::{NextTrack, PreviousTrack, ToggleMute, TogglePlay},
+    search::OpenSearch,
+    settings::OpenSettings,
+    sidebar::ToggleSidebar,
+};
+
+/// The key context the workspace's shortcuts are active in.
+pub const WORKSPACE: &str = "Workspace";
+
+/// A shortcut with the platform's main modifier: Command on macOS, Control elsewhere.
+macro_rules! primary {
+    ($keys:literal) => {
+        if cfg!(target_os = "macos") {
+            concat!("cmd-", $keys)
+        } else {
+            concat!("ctrl-", $keys)
+        }
+    };
+}
+
+pub fn init(cx: &mut App) {
+    cx.bind_keys(bindings());
+}
+
+fn bindings() -> [KeyBinding; 8] {
+    [
+        KeyBinding::new(primary!("q"), Quit, None),
+        KeyBinding::new(primary!(","), OpenSettings, Some(WORKSPACE)),
+        KeyBinding::new(primary!("f"), OpenSearch, Some(WORKSPACE)),
+        KeyBinding::new("space", TogglePlay, Some(WORKSPACE)),
+        KeyBinding::new(primary!("right"), NextTrack, Some(WORKSPACE)),
+        KeyBinding::new(primary!("left"), PreviousTrack, Some(WORKSPACE)),
+        KeyBinding::new(primary!("shift-m"), ToggleMute, Some(WORKSPACE)),
+        KeyBinding::new(primary!("b"), ToggleSidebar, Some(WORKSPACE)),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_shortcut_is_valid() {
+        // GPUI panics on a shortcut it cannot parse.
+        super::bindings();
+    }
+}
