@@ -6,7 +6,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const FOLDER: &str = ".config/orbit-music";
 /// From when the app had other names, the latest first.
 const FORMER_FOLDERS: [&str; 2] = [".config/dense-music", ".config/music-client"];
 
@@ -15,8 +14,11 @@ pub fn adopt_former_folder() {
     let Some(home) = std::env::home_dir() else {
         return;
     };
+    let Ok(folder) = folder() else {
+        return;
+    };
     for former in FORMER_FOLDERS {
-        if let Err(error) = move_folder(&home.join(former), &home.join(FOLDER)) {
+        if let Err(error) = move_folder(&home.join(former), &folder) {
             log::error!("Could not move the settings and login: {error}");
         }
     }
@@ -32,8 +34,19 @@ fn move_folder(from: &Path, to: &Path) -> io::Result<()> {
 
 /// Where the file with this name is, whether it exists or not.
 pub fn path(name: &str) -> io::Result<PathBuf> {
+    Ok(folder()?.join(name))
+}
+
+#[cfg(windows)]
+fn folder() -> io::Result<PathBuf> {
+    let app_data = std::env::var_os("APPDATA").ok_or(io::ErrorKind::NotFound)?;
+    Ok(PathBuf::from(app_data).join("Orbit Music"))
+}
+
+#[cfg(not(windows))]
+fn folder() -> io::Result<PathBuf> {
     let home = std::env::home_dir().ok_or(io::ErrorKind::NotFound)?;
-    Ok(home.join(FOLDER).join(name))
+    Ok(home.join(".config/orbit-music"))
 }
 
 /// Reads a file, if it exists.

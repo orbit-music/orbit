@@ -40,14 +40,18 @@ pub fn title_opacity(expansion: f32) -> f32 {
 /// belong to the library's.
 pub fn row_top(page: &Page, playlists: &[Collection]) -> Pixels {
     let main = Page::MAIN.len();
-    let more = Page::MORE.len();
+    let (more, more_heading) = if Page::SHOW_MORE {
+        (Page::MORE.len(), 1.)
+    } else {
+        (0, 0.)
+    };
     let position = |pages: &[Page]| pages.iter().position(|other| other == page);
     let playlist = match page {
         Page::Collection(collection) => playlists.iter().position(|other| other == collection),
         _ => None,
     };
     let (rows, headings) = if let Some(ix) = playlist {
-        (main + more + ix, 2.)
+        (main + more + ix, more_heading + 1.)
     } else if let Some(ix) = position(&Page::MORE) {
         (main + ix, 1.)
     } else if let Some(ix) = position(&Page::MAIN) {
@@ -93,9 +97,8 @@ mod tests {
         let top = |page| row_top(&page, &playlists);
         assert_eq!(top(Page::Home), px(0.));
         assert_eq!(top(Page::Search), row);
-        assert_eq!(top(Page::MyWeek), row * 4. + HEADING_HEIGHT);
         let second = Page::Collection(collection("b"));
-        assert_eq!(top(second), row * 8. + HEADING_HEIGHT * 2.);
+        assert_eq!(top(second), row * 5. + HEADING_HEIGHT);
         let album = Page::Collection(collection("album"));
         assert_eq!(top(album), top(Page::Library));
     }

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Orbit Music
+Comment=A music client for Spotify
+Exec=orbit-music
+Icon=com.krixiup.orbit-music
+Categories=AudioVideo;Audio;Player;
+StartupWMClass=com.krixiup.orbit-music

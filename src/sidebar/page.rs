@@ -18,6 +18,8 @@ pub enum Page {
 
 impl Page {
     pub const MAIN: [Page; 4] = [Page::Home, Page::Search, Page::Library, Page::Settings];
+    /// Off until the pages in `MORE` exist.
+    pub const SHOW_MORE: bool = false;
     pub const MORE: [Page; 3] = [Page::MyWeek, Page::History, Page::ListenTogether];
 
     pub fn title(&self) -> SharedString {

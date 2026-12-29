@@ -17,11 +17,15 @@ use self::{assets::Assets, images::ImageClient};
 
 use crate::{settings, theme};
 
+/// Tells the system which windows and icon belong together. Also in `assets/linux`.
+const ID: &str = "com.krixiup.orbit-music";
+
 pub fn run() {
     gpui_kit::application()
         .with_assets(Assets)
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(|cx| {
+            cx.set_app_identity(ID, crate::NAME);
             gpui_kit::init(cx);
             cx.set_http_client(Arc::new(ImageClient));
             settings::init(cx);

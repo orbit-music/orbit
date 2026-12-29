@@ -1,36 +1,63 @@
-# Builds the app and publishes it as a GitHub release when a version tag is pushed:
+# Builds the app for macOS, Windows and Linux when a version tag is pushed, and publishes it as a
+# GitHub release once all three have worked:
 #
 #   git tag v0.1.0
 #   git push origin v0.1.0
 #
-# The tag has to match the version in Cargo.toml.
+# The tag has to match the version in Cargo.toml. "Run workflow" on GitHub's Actions page does the
+# same without publishing, and keeps the apps with the run for a week.
 name: Release
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
-  mac:
-    name: Mac app (Apple silicon)
-    runs-on: macos-15
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
-    env:
-      TAG: ${{ github.ref_name }}
-      GH_TOKEN: ${{ github.token }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: mac
+            runner: macos-15
+          - name: windows
+            runner: windows-latest
+          - name: linux
+            # An older system, because the app also runs on newer ones but not the other way around.
+            runner: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Check that the tag matches Cargo.toml
+        if: github.ref_type == 'tag'
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          if [ "$TAG" != "v$version" ]; then
-            echo "::error::The tag is $TAG, but the version in Cargo.toml is $version."
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but the version in Cargo.toml is $version."
             exit 1
           fi
+
+      - name: Install what Linux builds need
+        if: matrix.name == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libfontconfig-dev libssl-dev libwayland-dev \
+            libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev
+
+      - name: Include Microsoft's runtime in the Windows app
+        if: matrix.name == 'windows'
+        run: echo "RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"
 
       - name: Update Rust
         run: rustup update stable && rustup default stable
@@ -38,11 +65,46 @@ jobs:
       - name: Test
         run: cargo test --locked
 
-      - name: Build the app
-        run: scripts/mac-app.sh
+      - name: Build for macOS
+        if: matrix.name == 'mac'
+        run: |
+          scripts/mac-app.sh
+          ditto -c -k --keepParent target/release/Orbit.app Orbit-Music-mac.zip
 
-      - name: Zip the app
-        run: ditto -c -k --keepParent "target/release/Orbit.app" "Orbit-Music-$TAG-mac.zip"
+      - name: Build for Windows
+        if: matrix.name == 'windows'
+        run: |
+          cargo build --release --locked
+          7z a Orbit-Music-windows.zip ./target/release/Orbit.exe ./LICENSE
+
+      - name: Build for Linux
+        if: matrix.name == 'linux'
+        run: |
+          scripts/linux-app.sh
+          mv target/release/orbit-music-linux.tar.gz Orbit-Music-linux.tar.gz
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: Orbit-Music-*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
 
       - name: Publish the release
-        run: gh release create "$TAG" "Orbit-Music-$TAG-mac.zip" --verify-tag --title "Orbit Music $TAG" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" Orbit-Music-* --verify-tag \
+            --title "Orbit Music $GITHUB_REF_NAME" --generate-notes

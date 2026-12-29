@@ -7,6 +7,9 @@
 //! [`theme`] colors it, [`ui`] holds the visual pieces more than one feature uses, and [`config`]
 //! keeps files.
 
+// A finished app on Windows opens no console next to its window.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod account;
 mod app;
 mod config;

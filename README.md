@@ -12,30 +12,41 @@ A clean, fast desktop music client for Spotify, written in Rust with
 
 ## Install
 
-Orbit runs on Macs with Apple silicon.
+Download Orbit for your system from [Releases](https://github.com/orbit-music/orbit/releases).
 
-1. Download the zip from [Releases](https://github.com/orbit-music/orbit/releases) and open it.
-2. Move Orbit to your Applications folder and open it.
-3. macOS blocks it the first time, because the app is not signed with an Apple developer
-   certificate. Allow it in System Settings → Privacy & Security.
+- **macOS** (Apple silicon): open the zip, move Orbit to your Applications folder and open it.
+  macOS blocks it the first time, because the app is not signed with an Apple developer
+  certificate. Allow it in System Settings → Privacy & Security.
+- **Windows** (64-bit): unzip it anywhere and open `Orbit.exe`. Windows may warn you about it the
+  first time, because the app is not signed. Choose More info → Run anyway.
+- **Linux** (64-bit Intel and AMD): unpack it and run `./install.sh`, which adds Orbit to your app
+  menu without needing a password. `./install.sh --uninstall` removes it. Staying signed in needs
+  a keyring, such as GNOME Keyring or KWallet.
 
 ## Settings
 
-Everything in the settings window is also in `~/.config/orbit-music/settings.json`, along with
-themes you can change.
+Everything in the settings window is also in a file called `settings.json`, along with themes you
+can change. It is in `~/.config/orbit-music`, or in `%APPDATA%\Orbit Music` on Windows.
 
 ## Build it yourself
 
-You need [Rust](https://rustup.rs) and Xcode's command line tools.
+You need [Rust](https://rustup.rs) and your system's build tools: Xcode's command line tools on
+macOS, Visual Studio's C++ build tools on Windows, and on Debian or Ubuntu:
 
 ```sh
-cargo run              # try it
-cargo test             # run the tests
-scripts/mac-app.sh     # build Orbit.app
+sudo apt-get install build-essential pkg-config libasound2-dev libfontconfig-dev libssl-dev \
+  libwayland-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev
+```
+
+```sh
+cargo run                # try it
+cargo test               # run the tests
+scripts/mac-app.sh       # build Orbit.app
+scripts/linux-app.sh     # build the Linux download
 ```
 
 To publish a release, change `version` in `Cargo.toml`, commit it, and push a tag with the same
-version, such as `v0.1.0`. GitHub then builds the app and adds it to Releases.
+version, such as `v0.1.0`. GitHub then builds the app for every system and adds it to Releases.
 
 ## Thanks
 

@@ -139,6 +139,7 @@ fn options(stage: Stage, display: Option<DisplayId>, cx: &App) -> WindowOptions 
             // In line with the sidebar's icons, and centered in the title bar.
             traffic_light_position: Some(point(px(17.), px(13.))),
         }),
+        app_id: Some(super::ID.into()),
         ..TitleBar::window_options()
     }
 }

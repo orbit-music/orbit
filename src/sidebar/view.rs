@@ -159,8 +159,10 @@ impl Sidebar {
                             .bg(cx.theme().sidebar_accent),
                     )
                     .children(self.render_rows(Page::MAIN, title_opacity, cx))
-                    .child(heading("More", title_opacity, cx))
-                    .children(self.render_rows(Page::MORE, title_opacity, cx))
+                    .when(Page::SHOW_MORE, |this| {
+                        this.child(heading("More", title_opacity, cx))
+                            .children(self.render_rows(Page::MORE, title_opacity, cx))
+                    })
                     .when(signed_in || loading, |this| {
                         this.child(heading("Playlists", title_opacity, cx))
                     })
