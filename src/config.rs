@@ -49,6 +49,22 @@ fn folder() -> io::Result<PathBuf> {
     Ok(home.join(".config/orbit-music"))
 }
 
+/// Where files go that can be made again. The system or the person may delete them at any time.
+pub fn cache_folder() -> io::Result<PathBuf> {
+    let home = || std::env::home_dir().ok_or(io::ErrorKind::NotFound);
+    let set = |name| std::env::var_os(name).map(PathBuf::from);
+    if cfg!(windows) {
+        let app_data = set("LOCALAPPDATA").ok_or(io::ErrorKind::NotFound)?;
+        Ok(app_data.join("Orbit Music").join("Cache"))
+    } else if cfg!(target_os = "macos") {
+        Ok(home()?.join("Library/Caches/com.krixiup.orbit-music"))
+    } else {
+        let caches = set("XDG_CACHE_HOME").filter(|path| path.is_absolute());
+        let caches = caches.map_or_else(|| home().map(|home| home.join(".cache")), Ok)?;
+        Ok(caches.join("orbit-music"))
+    }
+}
+
 /// Reads a file, if it exists.
 pub fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
     match fs::read(path) {

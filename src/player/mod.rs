@@ -3,14 +3,27 @@
 mod clock;
 mod playback;
 mod player_bar;
+mod queue_panel;
 mod seek_bar;
+mod spectrum;
 
 pub use playback::{Habits, Playback};
 pub use player_bar::PlayerBar;
+pub use queue_panel::{QueuePanel, WIDTH as QUEUE_WIDTH};
+pub use spectrum::Spectrum;
 
 use gpui_kit::{Context, Entity};
 
-gpui_kit::actions!(player, [TogglePlay, NextTrack, PreviousTrack, ToggleMute]);
+gpui_kit::actions!(
+    player,
+    [
+        TogglePlay,
+        NextTrack,
+        PreviousTrack,
+        ToggleMute,
+        ToggleQueue
+    ]
+);
 
 /// Renders the view again when another song plays, or when playing becomes possible or impossible.
 /// Playback itself changes several times a second.

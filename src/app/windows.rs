@@ -45,12 +45,16 @@ impl Windows {
         let sound = settings::get(cx).sound();
         let playback = cx.new(|_| Playback::new(Memory::load().listening, sound));
         settings::observe_in_view(cx, |this, cx| {
+            let source = settings::get(cx).music_from;
+            this.account
+                .update(cx, |account, cx| account.choose_source(source, cx));
             let sound = settings::get(cx).sound();
             this.playback
                 .update(cx, |playback, _| playback.set_sound(sound));
         });
         let library = cx.new(|_| Library::new());
-        let account = cx.new(|cx| Account::new(playback.clone(), library.clone(), cx));
+        let source = settings::get(cx).music_from;
+        let account = cx.new(|cx| Account::new(playback.clone(), library.clone(), source, cx));
         let onboarding = cx.new(|cx| Onboarding::new(account.clone(), cx));
         cx.observe(&onboarding, |this, _, cx| this.follow(cx))
             .detach();

@@ -1,5 +1,7 @@
+use std::time::Duration;
+
 use gpui_kit::{
-    App, Bounds, Context, Entity, FocusHandle, Hsla, MouseMoveEvent, Pixels, Window,
+    App, Bounds, Context, Entity, FocusHandle, Hsla, MouseMoveEvent, Pixels, Task, Window,
     base::{Slider, SliderIndicator, SliderTrack, Transition, transition},
     canvas,
     component::{ActiveTheme, slider::SliderState},
@@ -8,31 +10,106 @@ use gpui_kit::{
     px, size,
 };
 
-use crate::theme::{self, Gradient};
+use super::{Playback, spectrum::Spectrum};
+use crate::{
+    settings,
+    theme::{self, Gradient},
+};
 
-/// The distance between ticks, and how far around the pointer they swell.
-const TICK_SPACING: f32 = 5.;
+/// The width of a bar, the distance from one to the next, and its height when it is quiet.
+const BAR: f32 = 4.;
+const SPACING: f32 = 7.;
+const QUIET: f32 = 4.;
+/// How much the pointer raises the bars, and how far around it.
+const SWELL: f32 = 7.;
 const SWELL_RADIUS: f32 = 56.;
+/// How much the loudest sound raises a bar, and the highest any bar gets.
+const SOUND: f32 = 24.;
+const MAX_HEIGHT: f32 = 28.;
+const HEIGHT: f32 = 34.;
+/// The width of the playhead, and its height when it is quiet and at most. It grows with the bars
+/// around it and stays taller than them, or it would get lost among them.
+const PLAYHEAD: f32 = 3.;
+const QUIET_PLAYHEAD: f32 = 14.;
+const MAX_PLAYHEAD: f32 = HEIGHT;
+/// The time between pictures while the sound moves the bars.
+const FRAME: Duration = Duration::from_millis(16);
+/// The same while only the playhead moves, which is slow.
+const SLOW_FRAME: Duration = Duration::from_millis(64);
 
-/// The seek bar: a row of ticks that are colored up to the playhead and swell
-/// under the pointer.
+/// The seek bar: a row of bars that are colored up to the playhead and swell under the pointer.
+/// While music plays they show the sound, from the bass on the left to the high tones on the right.
 ///
 /// GPUI Kit's slider supplies the behavior (dragging, arrow keys, accessibility); this draws it.
 pub struct SeekBar {
     slider: Entity<SliderState>,
+    playback: Entity<Playback>,
     focus: FocusHandle,
     hovered: bool,
     pointer_x: Pixels,
+    spectrum: Spectrum,
+    next_frame: Task<()>,
 }
 
 impl SeekBar {
-    pub fn new(slider: Entity<SliderState>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        slider: Entity<SliderState>,
+        playback: Entity<Playback>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.observe(&slider, |_, _, cx| cx.notify()).detach();
+        settings::observe_in_view(cx, |_, cx| cx.notify());
         Self {
             slider,
+            playback,
             focus: cx.focus_handle().tab_stop(true),
             hovered: false,
             pointer_x: px(0.),
+            spectrum: Spectrum::new(),
+            next_frame: Task::ready(()),
+        }
+    }
+
+    /// How much the sound raises each bar now, and the playhead.
+    fn follow_sound(&mut self, window: &Window, cx: &mut Context<Self>) -> (Vec<f32>, f32) {
+        let settings = settings::get(cx);
+        let playback = self.playback.read(cx);
+        let meter = playback
+            .meter()
+            .filter(|_| settings.visualizer && !cx.reduce_motion());
+        let mut wait = playback.is_playing().then_some(SLOW_FRAME);
+        let mut sound = (Vec::new(), 0.);
+        if let Some(meter) = meter {
+            let sensitivity = f32::from(settings.visualizer_sensitivity.min(100)) / 100.;
+            let count = bars_in(f32::from(window.viewport_size().width));
+            self.spectrum
+                .update(meter, count, sensitivity, self.progress(cx));
+            if playback.is_playing() || !self.spectrum.is_flat() {
+                // Often it is next to what the person is working in, where it need not be as smooth.
+                let active = window.is_window_active();
+                wait = Some(if active { FRAME } else { FRAME * 2 });
+            }
+            sound = (self.spectrum.heights(), self.spectrum.at_playhead());
+        }
+        if let Some(wait) = wait
+            && !cx.reduce_motion()
+        {
+            self.next_frame = cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            });
+        }
+        sound
+    }
+
+    /// How far the track is, from 0 to 1. The slider only finds out now and then.
+    fn progress(&self, cx: &App) -> f32 {
+        let playback = self.playback.read(cx);
+        let duration = playback.duration();
+        if duration > 0. {
+            playback.position() / duration
+        } else {
+            0.
         }
     }
 }
@@ -47,8 +124,11 @@ impl Render for SeekBar {
             cx,
         );
         let focused = self.focus.is_focused(window) && window.last_input_was_keyboard();
-        let ticks = Ticks {
-            progress: self.slider.read(cx).percentage().end,
+        let (sound, sound_at_playhead) = self.follow_sound(window, cx);
+        let bars = Bars {
+            sound,
+            sound_at_playhead,
+            progress: self.progress(cx),
             pointer_x: self.pointer_x,
             swell,
             played: theme::active(cx).seek_bar.clone(),
@@ -67,7 +147,7 @@ impl Render for SeekBar {
             .child(
                 SliderTrack::new(&self.slider)
                     .w_full()
-                    .h(px(20.))
+                    .h(px(HEIGHT))
                     .cursor_pointer()
                     .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
                         this.pointer_x = event.position.x;
@@ -83,7 +163,7 @@ impl Render for SeekBar {
                             .child(
                                 canvas(
                                     |_, _, _| {},
-                                    move |bounds, _, window, cx| ticks.paint(bounds, window, cx),
+                                    move |bounds, _, window, cx| bars.paint(bounds, window, cx),
                                 )
                                 .size_full(),
                             ),
@@ -92,40 +172,60 @@ impl Render for SeekBar {
     }
 }
 
-struct Ticks {
+struct Bars {
+    sound: Vec<f32>,
     progress: f32,
     pointer_x: Pixels,
     swell: f32,
     played: Gradient,
     playhead: Hsla,
+    sound_at_playhead: f32,
     rest: Hsla,
 }
 
-impl Ticks {
+impl Bars {
     fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window, _: &mut App) {
         let width = f32::from(bounds.size.width);
         let played = width * self.progress;
         let pointer = f32::from(self.pointer_x - bounds.origin.x);
-        let mut tick = |x: f32, height: f32, color: Hsla| {
-            let origin = bounds.origin + point(px(x), (bounds.size.height - px(height)) / 2.);
-            window.paint_quad(fill(Bounds::new(origin, size(px(2.), px(height))), color));
+        let mut bar = |x: f32, width: f32, height: f32, color: Hsla| {
+            // Both halves get the same whole number of pixels, or the bar would wobble around its
+            // middle as it grows.
+            let half = window.pixel_snap(px(height / 2.));
+            let origin = bounds.origin + point(px(x), bounds.size.height / 2. - half);
+            let bar = Bounds::new(origin, size(px(width), half * 2.));
+            window.paint_quad(fill(bar, color).corner_radii(px(width / 2.)));
         };
 
-        for ix in 0..(width / TICK_SPACING) as usize {
-            let x = ix as f32 * TICK_SPACING + 1.;
-            let lift = 7. * self.swell * swell_at(x - pointer);
-            if x < played {
-                let along = x / played;
-                tick(x, 4. + 4. * along + lift, self.played.at(along).into());
+        let count = bars_in(width);
+        // What is left over goes to both ends.
+        let start = (width - count as f32 * SPACING + SPACING - BAR) / 2.;
+        for ix in 0..count {
+            let x = start + ix as f32 * SPACING;
+            let middle = x + BAR / 2.;
+            let sound = self.sound.get(ix).copied().unwrap_or(0.);
+            let height = QUIET + SOUND * sound + SWELL * self.swell * swell_at(middle - pointer);
+            let height = height.min(MAX_HEIGHT);
+            let color = if middle < played {
+                self.played.at(middle / played).into()
             } else {
-                tick(x, 3. + lift, self.rest);
-            }
+                // Brighter where it is louder, or the sound would hardly show on this side.
+                self.rest.blend(self.playhead.opacity(0.3 * sound))
+            };
+            bar(x, BAR, height, color);
         }
-        tick(played.min(width - 2.), 16., self.playhead);
+        let playhead = (played - PLAYHEAD / 2.).clamp(0., (width - PLAYHEAD).max(0.));
+        let height = QUIET_PLAYHEAD + (MAX_PLAYHEAD - QUIET_PLAYHEAD) * self.sound_at_playhead;
+        bar(playhead, PLAYHEAD, height, self.playhead);
     }
 }
 
-/// How much a tick swells at this distance from the pointer: 1 under it, easing out to 0.
+/// How many bars fit in this width.
+fn bars_in(width: f32) -> usize {
+    (width / SPACING) as usize
+}
+
+/// How much a bar swells at this distance from the pointer: 1 under it, easing out to 0.
 fn swell_at(distance: f32) -> f32 {
     let t = (1. - distance.abs() / SWELL_RADIUS).max(0.);
     t * t * (3. - 2. * t)
@@ -136,7 +236,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ticks_swell_only_near_the_pointer() {
+    fn bars_swell_only_near_the_pointer() {
         assert_eq!(swell_at(0.), 1.);
         assert!(swell_at(20.) > swell_at(40.));
         assert_eq!(swell_at(20.), swell_at(-20.));

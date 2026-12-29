@@ -1,11 +1,14 @@
 //! Visual pieces shared by more than one feature. Standard controls come from GPUI Kit.
 
 mod avatar;
+mod brand;
 mod cover;
+mod cropper;
 mod heading;
 pub mod icon;
 mod icon_button;
 mod measure;
+mod new_picture;
 mod picture;
 mod section_title;
 mod skeleton;
@@ -14,14 +17,17 @@ mod warning;
 mod window_frame;
 
 pub use avatar::{avatar, avatar_frame};
+pub use brand::Brand;
 pub use cover::{Cover, cover};
+pub use cropper::Cropper;
 pub use heading::heading;
 pub use icon::Glyph;
 pub use icon_button::{icon_button, icon_toggle};
 pub use measure::track_width;
+pub use new_picture::{PictureProblem, choose_picture};
 pub use picture::picture;
-pub use section_title::section_title;
+pub use section_title::{folding_title, section_title};
 pub use skeleton::{bone, fade_in, pulse, text_bone};
 pub use time::timestamp;
 pub use warning::Warning;
-pub use window_frame::window_frame;
+pub use window_frame::{TITLE_BAR_HEIGHT, window_frame};

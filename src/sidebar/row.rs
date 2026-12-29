@@ -8,7 +8,7 @@ use gpui_kit::{
 };
 
 use super::{Page, layout};
-use crate::{library::artwork, spotify::Kind, ui::Glyph};
+use crate::library::artwork;
 
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -19,7 +19,7 @@ type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub struct Row {
     page: Page,
     selected: bool,
-    title_opacity: f32,
+    expansion: f32,
     on_click: ClickHandler,
 }
 
@@ -31,7 +31,7 @@ impl Row {
         Self {
             page,
             selected: false,
-            title_opacity: 1.,
+            expansion: 1.,
             on_click: Box::new(on_click),
         }
     }
@@ -41,8 +41,9 @@ impl Row {
         self
     }
 
-    pub fn title_opacity(mut self, opacity: f32) -> Self {
-        self.title_opacity = opacity;
+    /// How far the sidebar is expanded, from 0 to 1.
+    pub fn expansion(mut self, expansion: f32) -> Self {
+        self.expansion = expansion;
         self
     }
 }
@@ -63,17 +64,24 @@ impl RenderOnce for Row {
         } else {
             theme.sidebar_foreground
         };
+        let title_opacity = layout::title_opacity(self.expansion);
+        let height = match &self.page {
+            Page::Collection(_) => layout::PLAYLIST_HEIGHT,
+            _ => layout::PAGE_HEIGHT,
+        };
+        let side = layout::side(height, self.expansion);
         let leading = match &self.page {
-            Page::Collection(collection)
-                if collection.kind == Kind::LikedSongs || !collection.thumbnail.is_empty() =>
-            {
-                let (size, radius) = (layout::COVER_SIZE, layout::COVER_SIZE * 0.2);
-                artwork(collection, &collection.thumbnail, size, radius, cx).into_any_element()
+            Page::Collection(collection) => {
+                let (size, radius) = (layout::COVER_SIZE, layout::COVER_RADIUS);
+                let art = artwork(collection, &collection.thumbnail, size, radius, cx);
+                art.into_any_element()
             }
-            page => icon(page.glyph()).into_any_element(),
+            page => Icon::new(page.glyph())
+                .size(layout::ICON_SIZE)
+                .into_any_element(),
         };
 
-        Button::new(ElementId::from(group.clone()))
+        let row = Button::new(ElementId::from(group.clone()))
             .accessibility_label(title.clone())
             .on_click(self.on_click)
             // Clicking must not take focus, or Space would press the row instead of playing.
@@ -83,8 +91,7 @@ impl RenderOnce for Row {
             .flex_none()
             .justify_start()
             .w_full()
-            .h(layout::CELL)
-            .mb(layout::ROW_GAP)
+            .h(height)
             .rounded(theme.radius)
             .border_1()
             .border_color(theme.transparent)
@@ -94,37 +101,49 @@ impl RenderOnce for Row {
             .when(!self.selected, |this| {
                 this.hover(move |style| style.bg(hover).text_color(bright))
             })
-            .when(self.title_opacity == 0., |this| {
+            .when(title_opacity == 0., |this| {
                 let title = title.clone();
                 this.tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx))
             })
-            // Offsets the border, which would otherwise push the icon off center.
-            .child(cell().ml(px(-1.)).child(leading))
-            .child(title_column(self.title_opacity).child(title))
+            // Offsets the border and the space beside the row, or they would push the icon out of line.
+            .child(cell().ml(-side - px(1.)).child(leading))
+            .child(
+                title_column(title_opacity)
+                    .text_size(layout::TITLE_TEXT)
+                    .child(title),
+            );
+        div().flex_none().px(side).mb(layout::ROW_GAP).child(row)
     }
 }
 
-pub fn icon(glyph: Glyph) -> Icon {
-    Icon::new(glyph).size(layout::ICON_SIZE)
-}
-
-/// The square that holds a row's icon, and never moves.
+/// The part of a row in the column of icons. It never moves.
 pub fn cell() -> Div {
     div()
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
-        .size(layout::CELL)
+        .w(layout::CELL)
+        .h_full()
 }
 
-/// The text beside the icon. Its width is fixed so it does not reflow while the sidebar resizes.
+/// Holds the button at the end of a row.
+pub fn end(expansion: f32) -> Div {
+    div()
+        .absolute()
+        .top_0()
+        .right(layout::button_inset(expansion))
+        .flex()
+        .items_center()
+        .h_full()
+}
+
+/// The text beside the column. Its width is fixed so it does not reflow while the sidebar resizes.
 pub fn title_column(opacity: f32) -> Div {
     div()
         .flex_none()
+        .ml(layout::TITLE_GAP)
         .w(layout::TITLE_WIDTH)
-        .pl_1()
-        .pr_2()
         .truncate()
         .line_height(px(20.))
         .opacity(opacity)

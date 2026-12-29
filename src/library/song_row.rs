@@ -1,7 +1,7 @@
 //! The parts of a song in a list.
 
 use gpui_kit::{
-    App, Div, ElementId, FontWeight, Pixels, SharedString,
+    App, Div, ElementId, Entity, FontWeight, Pixels, SharedString, Window,
     base::Button as Pressable,
     black,
     component::{ActiveTheme, Icon, h_flex, v_flex},
@@ -10,14 +10,18 @@ use gpui_kit::{
     px, white,
 };
 
+use super::{Library, artist_links, credit_link};
 use crate::{
+    player::Playback,
     spotify::Song,
-    ui::{Cover, Glyph, bone, cover, text_bone, timestamp},
+    ui::{Cover, Glyph, bone, cover, text_bone},
 };
 
 const ROW_HEIGHT: Pixels = px(56.);
 pub const ROW_COVER: Pixels = px(40.);
 const COVER_RADIUS: Pixels = px(6.);
+/// The group of everything in a row, for what shows while the pointer is on it.
+pub const SONG_ROW: &str = "song-row";
 
 /// The empty row. Its song is missing until its title is loaded.
 pub fn song_row(
@@ -28,12 +32,13 @@ pub fn song_row(
 ) -> Pressable {
     let hover = cx.theme().list_hover;
     let label = match song {
-        Some(song) => SharedString::from(format!("{}, {}", song.title, song.artist)),
+        Some(song) => SharedString::from(format!("{}, {}", song.title, song.artist_names())),
         None => "Song".into(),
     };
     Pressable::new(id)
         .accessibility_label(label)
         .disabled(!can_play)
+        .group(SONG_ROW)
         // Clicking must not take focus, or Space would press the row instead of playing.
         .on_any_mouse_down(|_, window, _| window.prevent_default())
         .flex()
@@ -48,6 +53,15 @@ pub fn song_row(
         .line_height(px(20.))
         .when(can_play, |this| this.hover(move |style| style.bg(hover)))
         .focus_visible(move |style| style.bg(hover))
+}
+
+/// Gives a song a head start while the pointer rests on what plays it.
+pub fn head_start(
+    playback: &Entity<Playback>,
+    uri: &str,
+) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
+    let (playback, uri) = (playback.clone(), SharedString::from(uri.to_owned()));
+    move |there, _, cx| playback.update(cx, |playback, cx| playback.point_at(&uri, *there, cx))
 }
 
 /// The song's cover, marked if it is the current song.
@@ -80,7 +94,7 @@ pub fn current_mark(cx: &App) -> Icon {
 }
 
 /// The title above the artists.
-pub fn song_names(song: &Song, cx: &App) -> Div {
+pub fn song_names(song: &Song, library: &Entity<Library>, cx: &App) -> Div {
     v_flex()
         .flex_1()
         .min_w_0()
@@ -91,22 +105,11 @@ pub fn song_names(song: &Song, cx: &App) -> Div {
                 .child(SharedString::from(&song.title)),
         )
         .child(
-            div()
-                .truncate()
+            artist_links(&song.artists, library, cx)
                 .text_xs()
                 .line_height(px(16.))
-                .text_color(cx.theme().muted_foreground)
-                .child(SharedString::from(&song.artist)),
+                .text_color(cx.theme().muted_foreground),
         )
-}
-
-pub fn song_length(song: &Song, cx: &App) -> Div {
-    div()
-        .flex_none()
-        .w(px(52.))
-        .text_right()
-        .text_color(cx.theme().muted_foreground)
-        .child(timestamp(song.duration))
 }
 
 /// Where a row will be.
@@ -141,11 +144,10 @@ pub fn two_columns(rows: impl IntoIterator<Item = impl IntoElement>) -> Div {
         .children(columns.map(|rows| v_flex().flex_1().min_w_0().children(rows)))
 }
 
-pub fn song_album(song: &Song, cx: &App) -> Div {
+pub fn song_album(song: &Song, library: &Entity<Library>, cx: &App) -> Div {
     div()
         .flex_1()
         .min_w_0()
-        .truncate()
         .text_color(cx.theme().muted_foreground)
-        .child(SharedString::from(&song.album))
+        .child(credit_link("album", &song.album, library, cx))
 }

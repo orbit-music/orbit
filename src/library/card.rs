@@ -25,6 +25,11 @@ pub fn columns(width: Pixels) -> usize {
     ((width / MIN_CARD) as usize).max(1)
 }
 
+/// How tall a card of this width is.
+pub fn card_height(width: Pixels) -> Pixels {
+    width + CARD_TEXT
+}
+
 /// A collection as its cover, with the name below.
 pub fn card(collection: &Collection, width: Pixels, cx: &App) -> Pressable {
     let theme = cx.theme();
@@ -45,7 +50,7 @@ pub fn card(collection: &Collection, width: Pixels, cx: &App) -> Pressable {
         .items_start()
         .justify_start()
         .w(width)
-        .h(width + CARD_TEXT)
+        .h(card_height(width))
         .p(CARD_PADDING)
         .rounded(theme.radius_lg)
         .hover(move |style| style.bg(hover))
@@ -81,7 +86,7 @@ pub fn card_skeleton(width: Pixels, round: bool, cx: &App) -> Div {
     v_flex()
         .flex_none()
         .w(width)
-        .h(width + CARD_TEXT)
+        .h(card_height(width))
         .p(CARD_PADDING)
         .child(bone(cx).size(size).rounded(radius))
         .child(

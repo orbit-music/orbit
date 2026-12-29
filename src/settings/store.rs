@@ -14,7 +14,7 @@ use serde_json::{Map, Value};
 
 use crate::{
     config,
-    spotify::{Sound, SoundQuality},
+    spotify::{MusicSource, Sound, SoundQuality},
     theme::{self, Palette},
 };
 
@@ -29,9 +29,16 @@ pub struct Settings {
     pub theme: String,
     /// Whether the art on the home page flows.
     pub moving_art: bool,
+    /// Whether the seek bar moves to the music, and how strongly, from 0 to 100.
+    pub visualizer: bool,
+    pub visualizer_sensitivity: u8,
+    pub lyrics_style: LyricsStyle,
     /// Turns every animation off. Otherwise the system decides.
     pub reduce_motion: bool,
     pub start_page: StartPage,
+    /// Where the audio comes from. Left out, that depends on the account.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub music_from: Option<MusicSource>,
     pub sound_quality: SoundQuality,
     /// Plays quiet and loud songs equally loud.
     pub even_volume: bool,
@@ -50,13 +57,27 @@ pub enum StartPage {
     Library,
 }
 
+/// How the lyrics screen looks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LyricsStyle {
+    /// Lines that scroll by.
+    Default,
+    /// Words that circle the cover, which is a planet.
+    Orbit,
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
             theme: theme::DEFAULT.into(),
             moving_art: true,
+            visualizer: true,
+            visualizer_sensitivity: 25,
+            lyrics_style: LyricsStyle::Default,
             reduce_motion: false,
             start_page: StartPage::Home,
+            music_from: None,
             sound_quality: SoundQuality::High,
             even_volume: false,
             themes: BTreeMap::new(),
@@ -206,6 +227,14 @@ pub fn change(cx: &mut App, change: impl FnOnce(&mut Settings)) {
         log::error!("Could not save the settings: {error}");
         problem = Some(format!("could not be saved: {error}").into());
     }
+    set(Store { settings, problem }, cx);
+}
+
+/// Changes the settings without saving them, while the person is still choosing.
+pub fn preview(cx: &mut App, change: impl FnOnce(&mut Settings)) {
+    let mut settings = get(cx).clone();
+    change(&mut settings);
+    let problem = problem(cx).cloned();
     set(Store { settings, problem }, cx);
 }
 

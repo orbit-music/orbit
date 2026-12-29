@@ -1,19 +1,21 @@
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Hsla, Pixels,
+    Anchor, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Hsla, Pixels,
     SharedString, Window,
     base::Button as Pressable,
     component::{
-        ActiveTheme, Selectable, Sizable, WindowExt,
+        ActiveTheme, Icon, Selectable, Side, Sizable, WindowExt,
         button::{Button, ButtonVariants},
         dialog::DialogEntrance,
         h_flex,
+        menu::{DropdownMenu, PopupMenuItem},
         scroll::ScrollableElement,
+        slider::{Slider, SliderEvent, SliderState},
         switch::Switch,
         v_flex,
     },
     div,
     prelude::*,
-    px, transparent_black,
+    px, rgb, transparent_black,
 };
 
 use super::{
@@ -21,9 +23,14 @@ use super::{
     about::about,
     change,
     profile::Profile,
-    store::{self, get, observe_in_view},
+    store::{self, LyricsStyle, get, observe_in_view},
 };
-use crate::{account::Account, spotify::SoundQuality, theme::Palette};
+use crate::{
+    account::Account,
+    spotify::{MusicSource, Obstacle, SoundQuality},
+    theme::Palette,
+    ui::{Brand, Glyph},
+};
 
 const WIDTH: Pixels = px(700.);
 /// The same for every section, so the popup does not jump. Fits the smallest window.
@@ -85,7 +92,9 @@ pub fn open(section: Section, account: Entity<Account>, window: &mut Window, cx:
 
 struct Popup {
     section: Section,
+    account: Entity<Account>,
     profile: Entity<Profile>,
+    sensitivity: Entity<SliderState>,
 }
 
 impl Popup {
@@ -96,9 +105,24 @@ impl Popup {
         cx: &mut Context<Self>,
     ) -> Self {
         observe_in_view(cx, |_, cx| cx.notify());
+        cx.observe(&account, |_, _, cx| cx.notify()).detach();
+        let sensitivity = cx.new(|_| SliderState::new().max(100.).step(5.));
+        cx.subscribe(&sensitivity, |_, _, event, cx| match event {
+            SliderEvent::Change(value) => {
+                let value = value.end() as u8;
+                store::preview(cx, |settings| settings.visualizer_sensitivity = value);
+            }
+            SliderEvent::Release(value) => {
+                let value = value.end() as u8;
+                change(cx, |settings| settings.visualizer_sensitivity = value);
+            }
+        })
+        .detach();
         Self {
             section,
+            account: account.clone(),
             profile: cx.new(|cx| Profile::new(account, window, cx)),
+            sensitivity,
         }
     }
 
@@ -142,6 +166,69 @@ impl Popup {
             }))
     }
 
+    fn render_music_source(&self, cx: &Context<Self>) -> impl IntoElement {
+        let account = self.account.read(cx);
+        let source = account.source();
+        let detail = match (account.obstacle(cx), source) {
+            (Some(Obstacle::NeedsPremium), _) => "Needs a Premium account. YouTube works without",
+            (Some(Obstacle::NeedsDownloader), _) => "Needs yt-dlp to be installed",
+            (None, MusicSource::Spotify) => "Songs play straight from Spotify",
+            (None, MusicSource::YouTube) => "Finds your Spotify songs on YouTube",
+        };
+        let picker = brand(source)
+            .button(cx)
+            .accessibility_label(format!("Play music from {}", brand(source).label))
+            .dropdown_caret(true)
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                // The logos are on the left.
+                let menu = menu.check_side(Side::Right);
+                [MusicSource::YouTube, MusicSource::Spotify]
+                    .into_iter()
+                    .fold(menu, |menu, option| {
+                        let brand = brand(option);
+                        let icon = Icon::new(brand.glyph).text_color(rgb(brand.color));
+                        menu.item(
+                            PopupMenuItem::new(brand.label)
+                                .icon(icon)
+                                .checked(option == source)
+                                .on_click(move |_, _, cx| {
+                                    change(cx, |settings| settings.music_from = Some(option));
+                                }),
+                        )
+                    })
+            });
+        row("Play music from", detail, picker, cx)
+    }
+
+    /// The slider follows the settings, which may also change in their file.
+    fn sync_sensitivity(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let value = f32::from(get(cx).visualizer_sensitivity.min(100));
+        if self.sensitivity.read(cx).value().end() != value {
+            self.sensitivity
+                .update(cx, |slider, cx| slider.set_value(value, window, cx));
+        }
+    }
+
+    fn render_sensitivity(&self, cx: &Context<Self>) -> impl IntoElement {
+        let value = get(cx).visualizer_sensitivity.min(100);
+        let slider = h_flex()
+            .gap_3()
+            .child(
+                div()
+                    .w(px(140.))
+                    .child(Slider::new(&self.sensitivity).accessibility_label("Sensitivity")),
+            )
+            .child(
+                div()
+                    .w(px(40.))
+                    .text_sm()
+                    .text_right()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(format!("{value}%")),
+            );
+        row("Sensitivity", "How strongly the bars react", slider, cx)
+    }
+
     fn render_section(&self, cx: &Context<Self>) -> AnyElement {
         let settings = get(cx);
         let section = v_flex().gap_5();
@@ -169,6 +256,37 @@ impl Popup {
                     cx,
                 ))
                 .child(row(
+                    "Visualizer",
+                    if cx.reduce_motion() {
+                        "Stays still while motion is reduced"
+                    } else {
+                        "Moves the progress bar to the music"
+                    },
+                    toggle("Visualizer", settings.visualizer, |settings, on| {
+                        settings.visualizer = on;
+                    }),
+                    cx,
+                ))
+                .when(settings.visualizer, |section| {
+                    section.child(self.render_sensitivity(cx))
+                })
+                .child(row(
+                    "Lyrics screen",
+                    match settings.lyrics_style {
+                        LyricsStyle::Default => "Lines that follow the music",
+                        LyricsStyle::Orbit => "Words that circle the cover in space",
+                    },
+                    choice(
+                        [
+                            ("Default", LyricsStyle::Default),
+                            ("Orbit", LyricsStyle::Orbit),
+                        ],
+                        settings.lyrics_style,
+                        |settings, style| settings.lyrics_style = style,
+                    ),
+                    cx,
+                ))
+                .child(row(
                     "Reduce motion",
                     "Turns off all animations",
                     toggle("Reduce motion", settings.reduce_motion, |settings, on| {
@@ -177,28 +295,36 @@ impl Popup {
                     cx,
                 )),
             Section::Playback => section
-                .child(row(
-                    "Sound quality",
-                    "Lower uses less data. Starts with the next song",
-                    choice(
-                        [
-                            ("Low", SoundQuality::Low),
-                            ("Normal", SoundQuality::Normal),
-                            ("High", SoundQuality::High),
-                        ],
-                        settings.sound_quality,
-                        |settings, quality| settings.sound_quality = quality,
-                    ),
-                    cx,
-                ))
-                .child(row(
-                    "Even volume",
-                    "Plays quiet and loud songs equally loud",
-                    toggle("Even volume", settings.even_volume, |settings, on| {
-                        settings.even_volume = on;
-                    }),
-                    cx,
-                )),
+                .child(self.render_music_source(cx))
+                // YouTube has one quality, and says nothing about how loud songs are.
+                .when(
+                    self.account.read(cx).source() == MusicSource::Spotify,
+                    |section| {
+                        section
+                            .child(row(
+                                "Sound quality",
+                                "Lower uses less data. Starts with the next song",
+                                choice(
+                                    [
+                                        ("Low", SoundQuality::Low),
+                                        ("Normal", SoundQuality::Normal),
+                                        ("High", SoundQuality::High),
+                                    ],
+                                    settings.sound_quality,
+                                    |settings, quality| settings.sound_quality = quality,
+                                ),
+                                cx,
+                            ))
+                            .child(row(
+                                "Even volume",
+                                "Plays quiet and loud songs equally loud",
+                                toggle("Even volume", settings.even_volume, |settings, on| {
+                                    settings.even_volume = on;
+                                }),
+                                cx,
+                            ))
+                    },
+                ),
             Section::General => section
                 .child(row(
                     "Start on",
@@ -231,7 +357,8 @@ impl Popup {
 }
 
 impl Render for Popup {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_sensitivity(window, cx);
         let problem = store::problem(cx).map(|problem| {
             div()
                 .pb_4()
@@ -263,6 +390,23 @@ impl Render for Popup {
                         ),
                 ),
             )
+    }
+}
+
+fn brand(source: MusicSource) -> Brand {
+    match source {
+        MusicSource::Spotify => Brand {
+            label: "Spotify",
+            glyph: Glyph::Spotify,
+            color: 0x1ed760,
+            text: 0x000000,
+        },
+        MusicSource::YouTube => Brand {
+            label: "YouTube",
+            glyph: Glyph::YouTube,
+            color: 0xff0000,
+            text: 0xffffff,
+        },
     }
 }
 

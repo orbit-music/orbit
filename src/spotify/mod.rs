@@ -5,25 +5,74 @@
 //! dropping what is awaited cancels it.
 
 mod connection;
+mod direct;
 mod images;
 mod library;
 mod login;
+mod lyrics;
+mod meter;
+mod output;
 mod player;
+mod playlists;
 mod profile_editor;
 mod runtime;
 mod search;
+mod up_next;
+mod word_times;
 
 use std::fmt;
 
 use librespot_core::LoginError;
+use serde::{Deserialize, Serialize};
 
-pub use connection::{Connection, connect};
+pub use connection::{Connection, YouTubePlayers, connect};
 pub use images::fetch as fetch_image;
-pub use library::{Collection, Kind, Library, Song};
+pub use library::{Collection, Credit, Kind, Library, Releases, Song, song_count};
 pub use login::{Login, SignIn};
+pub use lyrics::{Line, Lyrics, Sung, Words, sung};
+pub use meter::Meter;
 pub use player::{Event, Events, PlayOptions, Player, Repeat, Sound, SoundQuality, Source, Track};
 pub use profile_editor::ProfileEditor;
 pub use search::Found;
+pub use up_next::{Spot, UpNext};
+pub use word_times::is_wide;
+
+/// Where the audio comes from. What there is to play always comes from Spotify.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MusicSource {
+    Spotify,
+    YouTube,
+}
+
+impl MusicSource {
+    /// The one that works with the account, unless the person chose one.
+    pub fn chosen_or_best(chosen: Option<Self>, premium: bool) -> Self {
+        chosen.unwrap_or(if premium {
+            Self::Spotify
+        } else {
+            Self::YouTube
+        })
+    }
+}
+
+/// Why music cannot play although someone is signed in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Obstacle {
+    /// Spotify requires it for playing music in other apps.
+    NeedsPremium,
+    /// yt-dlp is not installed, which gets the music from YouTube.
+    NeedsDownloader,
+}
+
+impl Obstacle {
+    pub fn explanation(self) -> &'static str {
+        match self {
+            Self::NeedsPremium => "Playing from Spotify needs a Premium account",
+            Self::NeedsDownloader => "Playing from YouTube needs yt-dlp",
+        }
+    }
+}
 
 #[derive(Debug, PartialEq)]
 pub enum Error {
@@ -60,5 +109,18 @@ impl From<librespot_core::Error> for Error {
             Some(refusal) if refusal.is_premium_required() => Error::NeedsPremium,
             _ => Error::Unavailable(error.to_string()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MusicSource::{self, Spotify, YouTube};
+
+    #[test]
+    fn music_comes_from_where_it_works_until_someone_chooses() {
+        assert_eq!(MusicSource::chosen_or_best(None, true), Spotify);
+        assert_eq!(MusicSource::chosen_or_best(None, false), YouTube);
+        assert_eq!(MusicSource::chosen_or_best(Some(Spotify), false), Spotify);
+        assert_eq!(MusicSource::chosen_or_best(Some(YouTube), true), YouTube);
     }
 }

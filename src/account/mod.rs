@@ -1,6 +1,5 @@
 //! Who is signed in, remembered between launches.
 
-mod new_picture;
 mod storage;
 
 use std::{
@@ -13,11 +12,12 @@ use gpui_kit::{App, AsyncApp, Context, Entity, Image, SharedString, Task, WeakEn
 use crate::{
     library::Library,
     player::Playback,
-    spotify::{self, Connection, Error, Login, ProfileEditor, SignIn},
+    spotify::{
+        self, Connection, Error, Events, Login, MusicSource, Obstacle, Player, ProfileEditor,
+        SignIn, YouTubePlayers,
+    },
     ui::picture,
 };
-
-pub use new_picture::{MIN_SIZE as MIN_PICTURE_SIZE, NewPicture, PictureProblem, Square};
 
 /// A connection lost sooner than this is not restored by itself, which could go on forever.
 const STABLE_AFTER: Duration = Duration::from_secs(30);
@@ -30,6 +30,10 @@ pub struct Account {
     library: Entity<Library>,
     /// The sign-in or connection under way. Replacing it cancels it.
     task: Task<()>,
+    /// Where the person wants music from, if they chose.
+    chosen_source: Option<MusicSource>,
+    /// A change of the source under way.
+    switch: Task<()>,
 }
 
 pub enum Status {
@@ -54,6 +58,8 @@ pub struct User {
     pub picture: Option<Arc<Image>>,
     /// Without it, Spotify does not allow playing music here.
     pub premium: bool,
+    source: MusicSource,
+    youtube: YouTubePlayers,
     editor: ProfileEditor,
 }
 
@@ -69,6 +75,7 @@ impl Account {
     pub fn new(
         playback: Entity<Playback>,
         library: Entity<Library>,
+        chosen_source: Option<MusicSource>,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut this = Self {
@@ -76,6 +83,8 @@ impl Account {
             playback,
             library,
             task: Task::ready(()),
+            chosen_source,
+            switch: Task::ready(()),
         };
         this.restore(cx);
         this
@@ -83,6 +92,69 @@ impl Account {
 
     pub fn status(&self) -> &Status {
         &self.status
+    }
+
+    /// Where music comes from.
+    pub fn source(&self) -> MusicSource {
+        match &self.status {
+            Status::SignedIn(user) => user.source,
+            _ => MusicSource::chosen_or_best(self.chosen_source, true),
+        }
+    }
+
+    /// Why music cannot play although someone is signed in.
+    pub fn obstacle(&self, cx: &App) -> Option<Obstacle> {
+        self.playback.read(cx).obstacle()
+    }
+
+    /// Changes where music comes from, which stops what is playing.
+    pub fn choose_source(&mut self, chosen: Option<MusicSource>, cx: &mut Context<Self>) {
+        if self.chosen_source != chosen {
+            self.chosen_source = chosen;
+            self.follow_source(cx);
+            cx.notify();
+        }
+    }
+
+    fn follow_source(&mut self, cx: &mut Context<Self>) {
+        let Status::SignedIn(user) = &mut self.status else {
+            return;
+        };
+        let source = MusicSource::chosen_or_best(self.chosen_source, user.premium);
+        if user.source == source {
+            return;
+        }
+        user.source = source;
+        if user.premium {
+            // Spotify's player lives and dies with the connection.
+            self.restore(cx);
+            return;
+        }
+        self.switch = match source {
+            MusicSource::Spotify => {
+                self.playback.update(cx, |playback, cx| {
+                    playback.obstruct(Obstacle::NeedsPremium, cx);
+                });
+                Task::ready(())
+            }
+            MusicSource::YouTube => {
+                let volume = self.playback.read(cx).audible_volume();
+                let opened = user.youtube.clone().open(volume);
+                cx.spawn(async move |this, cx| match opened.await {
+                    Ok(player) => {
+                        let _ = this.update(cx, |this, cx| this.set_player(player, cx));
+                    }
+                    Err(error) => log::error!("Could not play from YouTube: {error}"),
+                })
+            }
+        };
+    }
+
+    fn set_player(&mut self, player: Result<(Player, Events), Obstacle>, cx: &mut Context<Self>) {
+        self.playback.update(cx, |playback, cx| match player {
+            Ok((player, events)) => playback.connect(player, events, cx),
+            Err(obstacle) => playback.obstruct(obstacle, cx),
+        });
     }
 
     /// Connects with the saved login.
@@ -227,6 +299,7 @@ impl Account {
     /// The music stops with the connection, so any other status takes the player away.
     fn set_status(&mut self, status: Status, cx: &mut Context<Self>) {
         if !matches!(status, Status::SignedIn(_)) {
+            self.switch = Task::ready(());
             self.playback.update(cx, Playback::disconnect);
         }
         let connecting = matches!(status, Status::Loading | Status::Connecting);
@@ -241,13 +314,17 @@ impl Account {
 
 /// Signs in with `login`, saves it, and stays until the connection is over.
 async fn connect(this: WeakEntity<Account>, login: Login, cx: &mut AsyncApp) {
-    let Ok((sound, volume)) = this.read_with(cx, |this, cx| {
+    let Ok((chosen, sound, volume)) = this.read_with(cx, |this, cx| {
         let playback = this.playback.read(cx);
-        (playback.sound(), playback.audible_volume())
+        (
+            this.chosen_source,
+            playback.sound(),
+            playback.audible_volume(),
+        )
     }) else {
         return;
     };
-    let connection = match spotify::connect(login.clone(), sound, volume).await {
+    let connection = match spotify::connect(login.clone(), chosen, sound, volume).await {
         Ok(connection) => connection,
         Err(error) => {
             let _ = this.update(cx, |this, cx| this.fail(error, cx));
@@ -259,7 +336,10 @@ async fn connect(this: WeakEntity<Account>, login: Login, cx: &mut AsyncApp) {
         profile,
         profile_editor,
         library,
+        premium,
+        source,
         playback: player,
+        youtube,
         closed,
     } = connection;
 
@@ -270,23 +350,24 @@ async fn connect(this: WeakEntity<Account>, login: Login, cx: &mut AsyncApp) {
         }
     }
     let _ = this.update(cx, |this, cx| {
-        if let Some((player, _)) = &player {
+        if let Ok((player, _)) = &player {
             // It may have changed while connecting.
             player.set_sound(this.playback.read(cx).sound());
         }
         let user = User {
             name: profile.name.into(),
             picture: profile.picture.and_then(picture),
-            premium: player.is_some(),
+            premium,
+            source,
+            youtube,
             editor: profile_editor,
         };
         this.set_status(Status::SignedIn(user), cx);
         this.library
             .update(cx, |this, cx| this.connect(library, cx));
-        this.playback.update(cx, |playback, cx| match player {
-            Some((player, events)) => playback.connect(player, events, cx),
-            None => playback.require_premium(cx),
-        });
+        this.set_player(player, cx);
+        // It may have changed while connecting, too.
+        this.follow_source(cx);
     });
 
     let connected = Instant::now();

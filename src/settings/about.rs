@@ -1,50 +1,41 @@
 //! The part of the popup about the app itself, and who makes it.
 
 use gpui_kit::{
-    App, FontWeight, Hsla,
+    App, FontWeight,
     base::Button as Pressable,
-    black,
-    component::{
-        ActiveTheme, Icon,
-        button::{Button, ButtonCustomVariant, ButtonVariants},
-        h_flex, v_flex,
-    },
+    component::{ActiveTheme, Icon, h_flex, v_flex},
     div,
     prelude::*,
-    px, rgb, white,
+    px, rgb,
 };
 
-use crate::ui::Glyph;
+use crate::ui::{Brand, Glyph};
 
 const MAKER: &str = "@krixiup";
 const MAKER_PAGE: &str = "https://github.com/krixiup";
 /// Readable on dark and light themes alike.
 const LINK: u32 = 0x427df0;
 
-/// A page where people can support the app, in the colors of that service.
-struct Support {
-    label: &'static str,
-    glyph: Glyph,
-    page: &'static str,
-    color: u32,
-    text: u32,
-}
-
-const SUPPORT: [Support; 2] = [
-    Support {
-        label: "Buy me a coffee",
-        glyph: Glyph::Coffee,
-        page: "https://buymeacoffee.com/krixiup",
-        color: 0xffdd00,
-        text: 0x000000,
-    },
-    Support {
-        label: "PayPal",
-        glyph: Glyph::PayPal,
-        page: "https://paypal.me/krixiup",
-        color: 0x0070ba,
-        text: 0xffffff,
-    },
+/// Pages where people can support the app.
+const SUPPORT: [(Brand, &str); 2] = [
+    (
+        Brand {
+            label: "Buy me a coffee",
+            glyph: Glyph::Coffee,
+            color: 0xffdd00,
+            text: 0x000000,
+        },
+        "https://buymeacoffee.com/krixiup",
+    ),
+    (
+        Brand {
+            label: "PayPal",
+            glyph: Glyph::PayPal,
+            color: 0x0070ba,
+            text: 0xffffff,
+        },
+        "https://paypal.me/krixiup",
+    ),
 ];
 
 pub fn about(cx: &App) -> impl IntoElement {
@@ -84,29 +75,12 @@ pub fn about(cx: &App) -> impl IntoElement {
                 .child(maker(cx)),
         )
         .child(
-            h_flex()
-                .pt_4()
-                .gap_2()
-                .children(SUPPORT.map(|support| support_button(support, cx))),
+            h_flex().pt_4().gap_2().children(
+                SUPPORT.map(|(brand, page)| {
+                    brand.button(cx).on_click(move |_, _, cx| cx.open_url(page))
+                }),
+            ),
         )
-}
-
-fn support_button(support: Support, cx: &App) -> Button {
-    let color = Hsla::from(rgb(support.color));
-    let text = Hsla::from(rgb(support.text));
-    let brand = ButtonCustomVariant::new(cx)
-        .color(color)
-        .foreground(text)
-        .hover(color.blend(white().opacity(0.15)))
-        .hover_foreground(text)
-        .active(color.blend(black().opacity(0.1)));
-    Button::new(support.label)
-        .custom(brand)
-        // The variant alone only tints the button.
-        .bg(color)
-        .icon(Icon::new(support.glyph).size(px(16.)))
-        .label(support.label)
-        .on_click(move |_, _, cx| cx.open_url(support.page))
 }
 
 /// The maker's name, underlined because it is a link.

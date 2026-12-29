@@ -1,0 +1,422 @@
+//! What can be done with a song or a whole playlist, album or artist.
+
+use std::sync::Arc;
+
+use gpui_kit::{
+    App, Context, ElementId, Entity, SharedString, Window,
+    base::Button as Pressable,
+    component::{
+        Icon,
+        menu::{ContextMenu, ContextMenuExt, PopupMenu, PopupMenuItem},
+    },
+    prelude::*,
+    px,
+};
+
+use super::{
+    Library, Open,
+    edits::say,
+    playlist_dialog::{self, Subject},
+    swipe::{Swipeable, swipeable},
+};
+use crate::{
+    player::Playback,
+    spotify::{Collection, Credit, Kind, Song, Source},
+    ui::{Glyph, Warning},
+};
+
+/// More would take librespot too long, which adds one at a time.
+const MOST_QUEUED: usize = 500;
+
+/// Songs to add somewhere.
+#[derive(Clone)]
+pub enum Batch {
+    Songs(Vec<String>),
+    /// Everything in there.
+    Collection(Collection),
+}
+
+impl Batch {
+    /// Hands over the songs, as soon as they are known.
+    pub fn gather(
+        self,
+        library: &Entity<Library>,
+        cx: &mut App,
+        then: impl FnOnce(Vec<String>, &mut App) + 'static,
+    ) {
+        let collection = match self {
+            Batch::Songs(songs) => return then(songs, cx),
+            Batch::Collection(collection) => collection,
+        };
+        let songs = library.update(cx, |library, cx| library.songs_in(&collection, cx));
+        let library = library.downgrade();
+        cx.spawn(async move |cx| match songs.await {
+            Ok(songs) => cx.update(|cx| then(songs.to_vec(), cx)),
+            Err(error) => {
+                log::error!("Could not load the songs of a collection: {error}");
+                let _ = library.update(cx, |_, cx| say("Couldn't load the songs. Try again.", cx));
+            }
+        })
+        .detach();
+    }
+}
+
+/// Where a song is, if it can be removed from there.
+#[derive(Clone)]
+pub enum Place {
+    /// The songs of a playlist, and which of them it is.
+    Playlist(Collection, Arc<[String]>, usize),
+    Queue(usize),
+}
+
+/// The menu of a song.
+#[derive(Clone)]
+pub struct SongMenu {
+    pub library: Entity<Library>,
+    pub playback: Entity<Playback>,
+    pub uri: String,
+    /// Missing if it is not known.
+    pub song: Option<Song>,
+    pub place: Option<Place>,
+}
+
+impl SongMenu {
+    /// Opens it when the element is right-clicked.
+    pub fn on<E: InteractiveElement + ParentElement + Styled>(self, element: E) -> ContextMenu<E> {
+        element.context_menu(move |view, window, cx| self.fill(view, window, cx))
+    }
+
+    /// The same for a row of a list, which can also be swiped to add the song to the queue.
+    pub fn on_row(self, id: impl Into<ElementId>, row: Pressable) -> Swipeable {
+        let (library, playback) = (self.library.clone(), self.playback.clone());
+        let uri = self.uri.clone();
+        swipeable(id, self.on(row), move |cx| {
+            let can_play = playback.read(cx).is_connected();
+            if can_play {
+                enqueue(vec![uri.clone()], false, &library, &playback, cx);
+            }
+        })
+    }
+
+    pub fn fill(
+        &self,
+        menu: PopupMenu,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
+    ) -> PopupMenu {
+        let batch = Batch::Songs(vec![self.uri.clone()]);
+        let menu = queue_items(menu, &batch, &self.library, &self.playback, cx).separator();
+        let menu = playlist_submenu(menu, batch, &self.library, window, cx);
+        let menu = self.like_item(menu, cx);
+        let menu = self.remove_item(menu);
+        match &self.song {
+            Some(song) => self.links(menu, song, window, cx),
+            None => menu,
+        }
+    }
+
+    fn like_item(&self, menu: PopupMenu, cx: &App) -> PopupMenu {
+        let Some(liked) = self.library.read(cx).is_liked(&self.uri) else {
+            return menu;
+        };
+        let (label, glyph) = if liked {
+            ("Remove from liked songs", Glyph::HeartFilled)
+        } else {
+            ("Add to liked songs", Glyph::Heart)
+        };
+        let (library, uri) = (self.library.clone(), self.uri.clone());
+        menu.item(item(label, glyph).on_click(move |_, _, cx| {
+            library.update(cx, |library, cx| library.set_liked(&uri, !liked, cx));
+        }))
+    }
+
+    fn remove_item(&self, menu: PopupMenu) -> PopupMenu {
+        match self.place.clone() {
+            Some(Place::Playlist(playlist, songs, ix)) if playlist.rights.songs => {
+                let library = self.library.clone();
+                let remove = item("Remove from this playlist", Glyph::Trash);
+                menu.item(remove.on_click(move |_, _, cx| {
+                    library.update(cx, |library, cx| {
+                        library.remove_from_playlist(&playlist, &songs, ix, cx);
+                    });
+                }))
+            }
+            Some(Place::Queue(ix)) => {
+                let playback = self.playback.clone();
+                let remove = item("Remove from the queue", Glyph::Close);
+                menu.item(remove.on_click(move |_, _, cx| {
+                    playback.update(cx, |playback, cx| {
+                        playback.unqueue(ix);
+                        cx.notify();
+                    });
+                }))
+            }
+            _ => menu,
+        }
+    }
+
+    fn links(
+        &self,
+        menu: PopupMenu,
+        song: &Song,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
+    ) -> PopupMenu {
+        let pages = |credits: &[Credit]| credits.iter().filter_map(Credit::collection).collect();
+        let artists: Vec<Collection> = pages(&song.artists);
+        let album: Vec<Collection> = pages(std::slice::from_ref(&song.album));
+        if artists.is_empty() && album.is_empty() {
+            return menu;
+        }
+        let library = self.library.clone();
+        let menu = menu.separator();
+        let menu = match &*artists {
+            [] => menu,
+            [artist] => menu.item(opens(item("Go to artist", Glyph::User), artist, &library)),
+            _ => menu.submenu_with_icon(
+                Some(icon(Glyph::User)),
+                "Go to artist",
+                window,
+                cx,
+                move |menu, _, _| {
+                    artists.iter().fold(narrow(menu), |menu, artist| {
+                        menu.item(opens(
+                            PopupMenuItem::new(SharedString::from(&artist.name)),
+                            artist,
+                            &library,
+                        ))
+                    })
+                },
+            ),
+        };
+        album.iter().fold(menu, |menu, album| {
+            menu.item(opens(
+                item("Go to album", Glyph::Disc),
+                album,
+                &self.library,
+            ))
+        })
+    }
+}
+
+/// The menu of a playlist, album or artist.
+#[derive(Clone)]
+pub struct CollectionMenu {
+    pub library: Entity<Library>,
+    pub playback: Entity<Playback>,
+    pub collection: Collection,
+}
+
+impl CollectionMenu {
+    /// Opens it when the element is right-clicked.
+    pub fn on<E: InteractiveElement + ParentElement + Styled>(self, element: E) -> ContextMenu<E> {
+        element.context_menu(move |view, window, cx| self.fill(view, window, cx))
+    }
+
+    pub fn fill(
+        &self,
+        menu: PopupMenu,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
+    ) -> PopupMenu {
+        let source = Source::Collection(self.collection.uri.clone());
+        let batch = Batch::Collection(self.collection.clone());
+        let playback = self.playback.clone();
+        let play = item("Play", Glyph::Play)
+            .disabled(!playback.read(cx).is_connected())
+            .on_click(move |_, _, cx| {
+                playback.update(cx, |playback, cx| {
+                    playback.play(source.clone());
+                    cx.notify();
+                });
+            });
+        let menu = menu.item(play);
+        let menu = queue_items(menu, &batch, &self.library, &self.playback, cx);
+        let menu = match self.collection.kind {
+            Kind::Artist => menu,
+            _ => playlist_submenu(menu.separator(), batch, &self.library, window, cx),
+        };
+        match self.collection.kind {
+            Kind::Playlist if self.collection.rights.details => self.edit_items(menu),
+            Kind::Playlist => self.save_item(menu, cx),
+            _ => menu,
+        }
+    }
+
+    /// For the person's own playlists.
+    fn edit_items(&self, menu: PopupMenu) -> PopupMenu {
+        let (library, playlist) = (self.library.clone(), self.collection.clone());
+        let edit = item("Edit…", Glyph::Pencil).on_click(move |_, window, cx| {
+            let subject = Subject::Known(playlist.clone());
+            playlist_dialog::open(subject, library.clone(), window, cx);
+        });
+        let (library, playlist) = (self.library.clone(), self.collection.clone());
+        let delete = item("Delete…", Glyph::Trash)
+            .danger()
+            .on_click(move |_, window, cx| {
+                let (library, playlist) = (library.clone(), playlist.clone());
+                Warning {
+                    title: format!("Delete “{}”?", playlist.name).into(),
+                    detail: "It disappears from your library on all your devices.".into(),
+                    action: "Delete",
+                }
+                .open(window, cx, move |_, cx| {
+                    library.update(cx, |library, cx| library.remove_playlist(&playlist, cx));
+                });
+            });
+        menu.separator().item(edit).item(delete)
+    }
+
+    fn save_item(&self, menu: PopupMenu, cx: &App) -> PopupMenu {
+        let (library, playlist) = (self.library.clone(), self.collection.clone());
+        let saved = library.read(cx).has_playlist(&playlist);
+        let (label, glyph) = if saved {
+            ("Remove from your library", Glyph::Close)
+        } else {
+            ("Save to your library", Glyph::Plus)
+        };
+        menu.separator()
+            .item(item(label, glyph).on_click(move |_, _, cx| {
+                library.update(cx, |library, cx| {
+                    if saved {
+                        library.remove_playlist(&playlist, cx);
+                    } else {
+                        library.save_playlist(&playlist, cx);
+                    }
+                });
+            }))
+    }
+}
+
+fn icon(glyph: Glyph) -> Icon {
+    Icon::new(glyph).size(px(16.))
+}
+
+fn item(label: &'static str, glyph: Glyph) -> PopupMenuItem {
+    PopupMenuItem::new(label).icon(icon(glyph))
+}
+
+/// For names, which can be long.
+fn narrow(menu: PopupMenu) -> PopupMenu {
+    menu.max_w(px(260.))
+}
+
+fn opens(item: PopupMenuItem, collection: &Collection, library: &Entity<Library>) -> PopupMenuItem {
+    let (library, collection) = (library.clone(), collection.clone());
+    item.on_click(move |_, _, cx| {
+        library.update(cx, |_, cx| cx.emit(Open(collection.clone())));
+    })
+}
+
+fn queue_items(
+    menu: PopupMenu,
+    batch: &Batch,
+    library: &Entity<Library>,
+    playback: &Entity<Playback>,
+    cx: &App,
+) -> PopupMenu {
+    let can_play = playback.read(cx).is_connected();
+    let add = |label, glyph, right_after| {
+        let (batch, library) = (batch.clone(), library.clone());
+        let playback = playback.clone();
+        item(label, glyph)
+            .disabled(!can_play)
+            .on_click(move |_, _, cx| {
+                let (said, playback) = (library.clone(), playback.clone());
+                batch.clone().gather(&library, cx, move |songs, cx| {
+                    enqueue(songs, right_after, &said, &playback, cx);
+                });
+            })
+    };
+    menu.item(add("Play next", Glyph::ListStart, true))
+        .item(add("Add to queue", Glyph::ListEnd, false))
+}
+
+fn enqueue(
+    mut songs: Vec<String>,
+    right_after: bool,
+    library: &Entity<Library>,
+    playback: &Entity<Playback>,
+    cx: &mut App,
+) {
+    songs.truncate(MOST_QUEUED);
+    let count = songs.len();
+    let plays_now = playback.update(cx, |playback, cx| {
+        let plays_now = playback.track().is_none();
+        playback.enqueue(songs, right_after);
+        cx.notify();
+        plays_now
+    });
+    let text = match (count, right_after) {
+        (0, _) => "There are no songs in it".to_owned(),
+        // That can be seen and heard.
+        _ if plays_now => return,
+        (1, true) => "Plays next".to_owned(),
+        (1, false) => "Added to the queue".to_owned(),
+        (_, true) => format!("{count} songs play next"),
+        (_, false) => format!("Added {count} songs to the queue"),
+    };
+    library.update(cx, |_, cx| say(text, cx));
+}
+
+fn playlist_submenu(
+    menu: PopupMenu,
+    batch: Batch,
+    library: &Entity<Library>,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let library = library.clone();
+    menu.submenu_with_icon(
+        Some(icon(Glyph::ListPlus)),
+        "Add to playlist",
+        window,
+        cx,
+        move |menu, _, cx| playlist_items(menu, &batch, &library, cx),
+    )
+}
+
+/// The playlists that songs can be added to, after a new one.
+pub fn playlist_items(
+    menu: PopupMenu,
+    batch: &Batch,
+    library: &Entity<Library>,
+    cx: &App,
+) -> PopupMenu {
+    let itself = match batch {
+        Batch::Songs(_) => None,
+        Batch::Collection(collection) => Some(collection),
+    };
+    let playlists = library.read(cx).open_playlists();
+    let playlists: Vec<_> = playlists
+        .filter(|playlist| Some(*playlist) != itself)
+        .cloned()
+        .collect();
+    let new = {
+        let (batch, library) = (batch.clone(), library.clone());
+        item("New playlist…", Glyph::Plus).on_click(move |_, window, cx| {
+            playlist_dialog::open(Subject::New(batch.clone()), library.clone(), window, cx);
+        })
+    };
+    let menu = narrow(menu).max_h(px(360.)).scrollable(true).item(new);
+    if playlists.is_empty() {
+        return menu;
+    }
+    playlists
+        .into_iter()
+        .fold(menu.separator(), |menu, playlist| {
+            let (batch, library) = (batch.clone(), library.clone());
+            menu.item(
+                PopupMenuItem::new(SharedString::from(&playlist.name))
+                    .icon(icon(Glyph::ListMusic))
+                    .on_click(move |_, _, cx| {
+                        let (target, playlist) = (library.clone(), playlist.clone());
+                        batch.clone().gather(&library, cx, move |songs, cx| {
+                            target.update(cx, |library, cx| {
+                                library.add_to_playlist(&playlist, songs, cx);
+                            });
+                        });
+                    }),
+            )
+        })
+}

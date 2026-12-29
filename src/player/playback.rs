@@ -8,7 +8,10 @@ use serde::{Deserialize, Serialize};
 
 use super::clock::Clock;
 use crate::{
-    spotify::{self, Event, Events, PlayOptions, Player, Repeat, Sound, Source},
+    spotify::{
+        self, Event, Events, Meter, Obstacle, PlayOptions, Player, Repeat, Sound, Source, Spot,
+        UpNext,
+    },
     ui::picture,
 };
 
@@ -18,6 +21,10 @@ const TICK: Duration = Duration::from_millis(250);
 const SKIP_INTERVAL: Duration = Duration::from_millis(250);
 /// How long music gets to begin before asking for it again is allowed.
 const START_PATIENCE: Duration = Duration::from_secs(5);
+/// How long the pointer rests on a song before it counts as interest.
+const POINTING: Duration = Duration::from_millis(250);
+/// Most tracks begin sooner than this, so saying that they load would only flicker.
+const LOADING_SHOWN_AFTER: Duration = Duration::from_millis(400);
 
 /// What is playing and how.
 ///
@@ -28,8 +35,8 @@ pub struct Playback {
     player: Option<Player>,
     /// Someone is about to be signed in.
     connecting: bool,
-    /// Someone is signed in who cannot play music here.
-    needs_premium: bool,
+    /// Why there is no player although someone is signed in.
+    obstacle: Option<Obstacle>,
     track: Option<Track>,
     playing: bool,
     clock: Clock,
@@ -46,6 +53,14 @@ pub struct Playback {
     starting: bool,
     last_start: Option<Instant>,
     last_skip: Option<Instant>,
+    /// Since when the track is on its way.
+    loading: Option<Instant>,
+    /// The songs after the current one.
+    up_next: UpNext,
+    /// Why the music stopped although there was more to play.
+    problem: Option<&'static str>,
+    /// The song under the pointer, which is prepared if the pointer stays.
+    pointing: Option<(SharedString, Task<()>)>,
     listener: Task<()>,
     ticker: Task<()>,
 }
@@ -88,7 +103,7 @@ impl Playback {
         Self {
             player: None,
             connecting: false,
-            needs_premium: false,
+            obstacle: None,
             track: None,
             playing: false,
             clock: Clock::default(),
@@ -101,6 +116,10 @@ impl Playback {
             starting: false,
             last_start: None,
             last_skip: None,
+            loading: None,
+            up_next: UpNext::default(),
+            problem: None,
+            pointing: None,
             listener: Task::ready(()),
             ticker: Task::ready(()),
         }
@@ -109,6 +128,7 @@ impl Playback {
     /// Plays through `player` from now on.
     pub fn connect(&mut self, player: Player, mut events: Events, cx: &mut Context<Self>) {
         self.player = Some(player);
+        self.obstacle = None;
         self.listener = cx.spawn(async move |this, cx| {
             while let Some(event) = events.recv().await {
                 let handled = this.update(cx, |this, cx| {
@@ -124,17 +144,18 @@ impl Playback {
         cx.notify();
     }
 
-    /// Explains why there is no player although someone is signed in.
-    pub fn require_premium(&mut self, cx: &mut Context<Self>) {
-        self.needs_premium = true;
-        cx.notify();
+    /// Stops the music, which cannot play again until this is out of the way.
+    pub fn obstruct(&mut self, obstacle: Obstacle, cx: &mut Context<Self>) {
+        self.disconnect(cx);
+        self.obstacle = Some(obstacle);
     }
 
     /// Stops the music and gives the player up.
     pub fn disconnect(&mut self, cx: &mut Context<Self>) {
         self.player = None;
-        self.needs_premium = false;
+        self.obstacle = None;
         self.listener = Task::ready(());
+        self.up_next = UpNext::default();
         self.handle(Event::Stopped, cx);
         self.update_ticker(cx);
         cx.notify();
@@ -156,8 +177,13 @@ impl Playback {
         self.player.is_some()
     }
 
-    pub fn needs_premium(&self) -> bool {
-        self.needs_premium
+    pub fn obstacle(&self) -> Option<Obstacle> {
+        self.obstacle
+    }
+
+    /// Shows how loud the music is, if there may be any.
+    pub fn meter(&self) -> Option<&Meter> {
+        self.player.as_ref().map(Player::meter)
     }
 
     pub fn track(&self) -> Option<&Track> {
@@ -187,6 +213,34 @@ impl Playback {
 
     pub fn is_starting(&self) -> bool {
         self.starting
+    }
+
+    /// Whether the track takes a while to begin.
+    pub fn is_loading(&self) -> bool {
+        self.loading
+            .is_some_and(|since| since.elapsed() >= LOADING_SHOWN_AFTER)
+    }
+
+    pub fn problem(&self) -> Option<&'static str> {
+        self.problem
+    }
+
+    /// The pointer came to this song or left it. A song it rests on gets a head start.
+    pub fn point_at(&mut self, uri: &SharedString, there: bool, cx: &mut Context<Self>) {
+        if there {
+            let uri = uri.clone();
+            let wait = cx.spawn({
+                let uri = uri.clone();
+                async move |this, cx| {
+                    cx.background_executor().timer(POINTING).await;
+                    let _ = this.update(cx, |this, _| this.command(|player| player.prepare(&uri)));
+                }
+            });
+            self.pointing = Some((uri, wait));
+        } else {
+            // The pointer may have come to the next song before it left this one.
+            self.pointing.take_if(|(pointed, _)| pointed == uri);
+        }
     }
 
     pub fn is_shuffled(&self) -> bool {
@@ -245,38 +299,107 @@ impl Playback {
     /// Plays these songs from `first` on, or pauses and resumes that one if it is the current one.
     pub fn play_or_pause(&mut self, uris: Arc<[String]>, first: usize) {
         if self.is_current(&uris[first]) {
-            self.toggle_play();
+            // Clicking again out of impatience must not pause it.
+            if self.loading.is_none() {
+                self.toggle_play();
+            }
         } else {
             self.play(Source::Songs { uris, first });
         }
     }
 
+    pub fn up_next(&self) -> &UpNext {
+        &self.up_next
+    }
+
+    /// Puts songs in the queue, right after the current one or behind the others there. If there
+    /// is no current one, they play now.
+    pub fn enqueue(&mut self, uris: Vec<String>, right_after: bool) {
+        if uris.is_empty() {
+            return;
+        }
+        if self.track.is_none() && !self.starting {
+            self.play(Source::Songs {
+                uris: uris.into(),
+                first: 0,
+            });
+            return;
+        }
+        let mut queued = self.up_next.queued.clone();
+        let at = if right_after { 0 } else { queued.len() };
+        queued.splice(at..at, uris);
+        self.set_queued(queued);
+    }
+
+    /// Takes a song out of the queue.
+    pub fn unqueue(&mut self, ix: usize) {
+        let mut queued = self.up_next.queued.clone();
+        if ix < queued.len() {
+            queued.remove(ix);
+            self.set_queued(queued);
+        }
+    }
+
+    /// Moves a song in the queue to the place of another.
+    pub fn reorder_queue(&mut self, from: usize, to: usize) {
+        let mut queued = self.up_next.queued.clone();
+        if from != to && from.max(to) < queued.len() {
+            let song = queued.remove(from);
+            queued.insert(to, song);
+            self.set_queued(queued);
+        }
+    }
+
+    pub fn clear_queue(&mut self) {
+        self.set_queued(Vec::new());
+    }
+
+    /// It shows at once. The player confirms it when it has done the same.
+    fn set_queued(&mut self, queued: Vec<String>) {
+        self.command(|player| player.set_queued(&self.up_next.queued, queued.clone()));
+        self.up_next.queued = queued;
+    }
+
+    /// Plays one of the songs to come right away.
+    pub fn jump(&mut self, spot: Spot) {
+        let known = match spot {
+            Spot::Queued(ix) => ix < self.up_next.queued.len(),
+            Spot::Upcoming(ix) => ix < self.up_next.upcoming.len(),
+        };
+        if known {
+            let options = self.options();
+            self.skip(|this, player| player.jump(spot, &this.up_next, options));
+        }
+    }
+
+    fn options(&self) -> PlayOptions {
+        PlayOptions {
+            shuffled: self.shuffled,
+            repeat: self.repeat,
+            volume: self.audible_volume(),
+        }
+    }
+
     fn start(&mut self, source: Source) {
         let Some(player) = &self.player else { return };
-        player.play(
-            source,
-            PlayOptions {
-                shuffled: self.shuffled,
-                repeat: self.repeat,
-                volume: self.audible_volume(),
-            },
-        );
+        player.play(source, self.options());
         self.starting = true;
+        self.problem = None;
         self.last_start = Some(Instant::now());
     }
 
     pub fn next(&mut self) {
-        self.skip(Player::next);
+        self.skip(|_, player| player.next());
     }
 
     pub fn previous(&mut self) {
-        self.skip(Player::previous);
+        self.skip(|_, player| player.previous());
     }
 
-    fn skip(&mut self, skip: impl FnOnce(&Player)) {
+    fn skip(&mut self, skip: impl FnOnce(&Self, &Player)) {
         if is_due(self.last_skip, SKIP_INTERVAL) {
             self.last_skip = Some(Instant::now());
-            self.command(skip);
+            self.command(|player| skip(self, player));
         }
     }
 
@@ -355,6 +478,7 @@ impl Playback {
         match event {
             Event::Track(track) => {
                 self.starting = false;
+                self.problem = None;
                 // The same track comes by again when it repeats.
                 if self.track.as_ref().is_none_or(|old| old.uri != track.uri) {
                     self.scrubbing = None;
@@ -369,13 +493,20 @@ impl Playback {
                     track.cover = picture(image);
                 }
             }
-            Event::Loading { position } => self.clock = Clock::stopped(position),
+            Event::Loading { position } => {
+                self.loading.get_or_insert_with(Instant::now);
+                self.clock = Clock::stopped(position);
+            }
+            Event::UpNext(up_next) => self.up_next = up_next,
+            Event::Problem(problem) => self.problem = Some(problem),
             Event::Playing { position } => {
                 self.playing = true;
+                self.loading = None;
                 self.clock = Clock::running(position);
             }
             Event::Paused { position } => {
                 self.playing = false;
+                self.loading = None;
                 self.clock = Clock::stopped(position);
             }
             Event::Moved { position } => self.clock = self.clock.moved_to(position),
@@ -383,7 +514,9 @@ impl Playback {
                 self.track = None;
                 self.playing = false;
                 self.starting = false;
+                self.loading = None;
                 self.scrubbing = None;
+                self.up_next.upcoming.clear();
                 self.clock = Clock::default();
             }
             Event::Volume(_) | Event::Shuffled(_) | Event::Repeat(_) if self.starting => {}
@@ -400,7 +533,7 @@ impl Playback {
 
     /// Refreshes the time shown while it moves.
     fn update_ticker(&mut self, cx: &mut Context<Self>) {
-        self.ticker = if self.playing {
+        self.ticker = if self.playing || self.loading.is_some() {
             cx.spawn(async move |this, cx| {
                 loop {
                     cx.background_executor().timer(TICK).await;
@@ -458,6 +591,37 @@ mod tests {
             playback.apply(event);
         }
         playback
+    }
+
+    #[test]
+    fn the_queue_can_be_rearranged() {
+        let mut playback = after([track("a")]);
+        let queued = |playback: &Playback| playback.up_next().queued.join("");
+        playback.enqueue(vec!["b".into(), "c".into()], false);
+        playback.enqueue(vec!["d".into()], false);
+        playback.enqueue(vec!["x".into()], true);
+        assert_eq!(queued(&playback), "xbcd");
+        playback.reorder_queue(0, 2);
+        assert_eq!(queued(&playback), "bcxd");
+        playback.reorder_queue(3, 0);
+        assert_eq!(queued(&playback), "dbcx");
+        playback.reorder_queue(3, 4);
+        playback.unqueue(1);
+        playback.unqueue(9);
+        assert_eq!(queued(&playback), "dcx");
+        playback.clear_queue();
+        assert_eq!(queued(&playback), "");
+    }
+
+    #[test]
+    fn queued_songs_outlast_the_music() {
+        let up_next = UpNext {
+            queued: vec!["q".into()],
+            upcoming: vec!["b".into()],
+        };
+        let playback = after([track("a"), Event::UpNext(up_next), Event::Stopped]);
+        assert_eq!(playback.up_next().queued, ["q"]);
+        assert!(playback.up_next().upcoming.is_empty());
     }
 
     #[test]
@@ -534,6 +698,24 @@ mod tests {
         playback.apply(track("a"));
         playback.apply(Event::Shuffled(false));
         assert!(!playback.is_shuffled());
+    }
+
+    #[test]
+    fn a_track_only_counts_as_loading_if_it_takes_a_while() {
+        let mut playback = after([track("a"), Event::Loading { position: 0. }]);
+        assert!(!playback.is_loading());
+        playback.loading = Instant::now().checked_sub(LOADING_SHOWN_AFTER);
+        assert!(playback.is_loading());
+        playback.apply(Event::Playing { position: 0. });
+        assert!(!playback.is_loading());
+    }
+
+    #[test]
+    fn a_problem_is_shown_until_something_plays() {
+        let mut playback = after([track("a"), Event::Stopped, Event::Problem("why")]);
+        assert_eq!(playback.problem(), Some("why"));
+        playback.apply(track("b"));
+        assert_eq!(playback.problem(), None);
     }
 
     #[test]

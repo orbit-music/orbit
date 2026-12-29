@@ -5,7 +5,7 @@ use gpui_kit::{
     px,
 };
 
-const TITLE_BAR_HEIGHT: Pixels = px(40.);
+pub const TITLE_BAR_HEIGHT: Pixels = px(40.);
 
 /// An empty window, with room at the top for the window controls.
 pub fn window_frame(cx: &App) -> Div {

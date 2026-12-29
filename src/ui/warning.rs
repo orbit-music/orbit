@@ -1,5 +1,5 @@
 use gpui_kit::{
-    App, BoxShadow, Pixels, Window, black,
+    App, BoxShadow, Pixels, SharedString, Window, black,
     component::{ActiveTheme, WindowExt, button::ButtonVariant, dialog::DialogEntrance},
     point,
     prelude::*,
@@ -13,9 +13,9 @@ const EVERYWHERE: Pixels = px(8000.);
 /// Asks before doing something that cannot easily be undone.
 pub struct Warning {
     /// The question.
-    pub title: &'static str,
+    pub title: SharedString,
     /// What will happen.
-    pub detail: &'static str,
+    pub detail: SharedString,
     /// The label of the red button, which names what it does.
     pub action: &'static str,
 }
@@ -32,8 +32,8 @@ impl Warning {
         window.open_alert_dialog(cx, move |dialog, _, cx| {
             let on_confirm = on_confirm.clone();
             dialog
-                .title(self.title)
-                .description(self.detail)
+                .title(self.title.clone())
+                .description(self.detail.clone())
                 .width(WIDTH)
                 .centered()
                 .p_5()

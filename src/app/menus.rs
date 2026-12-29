@@ -2,7 +2,7 @@
 
 use gpui_kit::{App, Menu, MenuItem, actions};
 
-use crate::{player, search, settings, sidebar};
+use crate::{library, lyrics, player, search, settings, sidebar};
 
 /// The short name, as in the Dock.
 const NAME: &str = "Orbit";
@@ -18,6 +18,7 @@ pub fn init(cx: &mut App) {
             MenuItem::separator(),
             MenuItem::action(format!("Quit {}", NAME), Quit),
         ]),
+        Menu::new("File").items([MenuItem::action("New Playlist…", library::NewPlaylist)]),
         Menu::new("Playback").items([
             MenuItem::action("Play/Pause", player::TogglePlay),
             MenuItem::action("Next", player::NextTrack),
@@ -27,6 +28,8 @@ pub fn init(cx: &mut App) {
         ]),
         Menu::new("View").items([
             MenuItem::action("Search", search::OpenSearch),
+            MenuItem::action("Show/Hide Lyrics", lyrics::ToggleLyrics),
+            MenuItem::action("Show/Hide Queue", player::ToggleQueue),
             MenuItem::action("Show/Hide Sidebar Labels", sidebar::ToggleSidebar),
         ]),
     ]);

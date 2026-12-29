@@ -4,7 +4,9 @@ use gpui_kit::{App, KeyBinding};
 
 use super::menus::Quit;
 use crate::{
-    player::{NextTrack, PreviousTrack, ToggleMute, TogglePlay},
+    library::NewPlaylist,
+    lyrics::{CloseLyrics, ToggleLyrics},
+    player::{NextTrack, PreviousTrack, ToggleMute, TogglePlay, ToggleQueue},
     search::OpenSearch,
     settings::OpenSettings,
     sidebar::ToggleSidebar,
@@ -28,7 +30,7 @@ pub fn init(cx: &mut App) {
     cx.bind_keys(bindings());
 }
 
-fn bindings() -> [KeyBinding; 8] {
+fn bindings() -> [KeyBinding; 12] {
     [
         KeyBinding::new(primary!("q"), Quit, None),
         KeyBinding::new(primary!(","), OpenSettings, Some(WORKSPACE)),
@@ -38,6 +40,11 @@ fn bindings() -> [KeyBinding; 8] {
         KeyBinding::new(primary!("left"), PreviousTrack, Some(WORKSPACE)),
         KeyBinding::new(primary!("shift-m"), ToggleMute, Some(WORKSPACE)),
         KeyBinding::new(primary!("b"), ToggleSidebar, Some(WORKSPACE)),
+        KeyBinding::new(primary!("l"), ToggleLyrics, Some(WORKSPACE)),
+        // For "up next".
+        KeyBinding::new(primary!("u"), ToggleQueue, Some(WORKSPACE)),
+        KeyBinding::new(primary!("n"), NewPlaylist, Some(WORKSPACE)),
+        KeyBinding::new("escape", CloseLyrics, Some(WORKSPACE)),
     ]
 }
 

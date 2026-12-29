@@ -19,8 +19,9 @@ use gpui_kit::{
 
 use crate::{
     library::{
-        CARD_PADDING, Library, Open, card, columns, message, song_album, song_cover, song_length,
-        song_names, song_row, try_again, two_columns,
+        CARD_PADDING, CollectionMenu, Library, Open, SongMenu, card, columns, head_start, message,
+        song_album, song_cover, song_length, song_like, song_names, song_row, try_again,
+        two_columns,
     },
     player::{Playback, observe_song},
     spotify::{Collection, Found},
@@ -319,21 +320,33 @@ impl SearchPage {
         count: usize,
         with_album: bool,
         cx: &Context<Self>,
-    ) -> Vec<gpui_kit::base::Button> {
+    ) -> Vec<AnyElement> {
         let playback = self.playback.read(cx);
         let can_play = playback.is_connected();
         let songs = found.songs.iter().zip(&*found.song_uris).take(count);
         songs
             .enumerate()
             .map(|(ix, (song, uri))| {
-                song_row(("found", ix), Some(song), can_play, cx)
+                let menu = SongMenu {
+                    library: self.library.clone(),
+                    playback: self.playback.clone(),
+                    uri: uri.to_owned(),
+                    song: Some(song.clone()),
+                    place: None,
+                };
+                let row = song_row(("found", ix), Some(song), can_play, cx)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.play_song(ix, window, cx);
                     }))
+                    .on_hover(head_start(&self.playback, uri))
                     .child(song_cover(Some(song), playback.is_current(uri), cx))
-                    .child(song_names(song, cx))
-                    .when(with_album, |this| this.child(song_album(song, cx)))
-                    .child(song_length(song, cx))
+                    .child(song_names(song, &self.library, cx))
+                    .when(with_album, |this| {
+                        this.child(song_album(song, &self.library, cx))
+                    })
+                    .child(song_like(&self.library, uri, cx))
+                    .child(song_length(song, menu.clone(), cx));
+                menu.on_row(("swipe-found", ix), row).into_any_element()
             })
             .collect()
     }
@@ -346,8 +359,14 @@ impl SearchPage {
         let width = self.width / columns(self.width) as f32;
         let cards = collections.iter().take(count).map(|collection| {
             let opened = collection.clone();
-            card(collection, width, cx)
-                .on_click(cx.listener(move |_, _, _, cx| cx.emit(Open(opened.clone()))))
+            let menu = CollectionMenu {
+                library: self.library.clone(),
+                playback: self.playback.clone(),
+                collection: collection.clone(),
+            };
+            let card = card(collection, width, cx)
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(Open(opened.clone()))));
+            menu.on(card)
         });
         h_flex().flex_wrap().children(cards)
     }

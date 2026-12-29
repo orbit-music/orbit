@@ -1,26 +1,35 @@
+mod artist;
+
 use std::{collections::HashMap, ops::Range, sync::Arc, time::Duration};
 
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, App, Context, Div, Entity, EventEmitter, Pixels,
     SharedString, Task, UniformListScrollHandle, Window,
     base::Button as Pressable,
+    black,
     component::{
         ActiveTheme, Disableable, Icon,
         button::{Button, ButtonVariants},
         h_flex,
+        menu::DropdownMenu,
         scroll::ScrollableElement,
         v_flex,
     },
     div,
     prelude::*,
-    px, retain_all, uniform_list,
+    px, retain_all, uniform_list, white,
 };
 
+use self::artist::Artist;
 use super::{
-    Library, artwork,
+    Library, artist_links, artwork,
     library_page::{message, try_again},
+    like_button::song_like,
+    menus::{CollectionMenu, Place, SongMenu},
+    more_button::song_length,
+    playlist_dialog::{self, Subject},
     song_row::{
-        ROW_COVER, current_mark, names_skeleton, song_album, song_cover, song_length, song_names,
+        ROW_COVER, current_mark, head_start, names_skeleton, song_album, song_cover, song_names,
         song_row, song_skeleton,
     },
 };
@@ -48,12 +57,15 @@ pub struct CollectionPage {
     /// The title of the page this was opened from. The sidebar is not one.
     from: Option<SharedString>,
     songs: Songs,
+    artist: Artist,
     /// By position. Absent until loaded, and empty if Spotify no longer has the song.
     details: HashMap<usize, Option<Song>>,
     /// The chunks that were asked for.
     chunks: HashMap<usize, Task<()>>,
     scroll: UniformListScrollHandle,
     loading: Task<()>,
+    /// Looking up the cover, if only the name was known.
+    looking_up: Task<()>,
 }
 
 enum Songs {
@@ -80,22 +92,75 @@ impl CollectionPage {
             collection,
             from,
             songs: Songs::Loading,
+            artist: Artist::new(),
             details: HashMap::new(),
             chunks: HashMap::new(),
             scroll: UniformListScrollHandle::new(),
             loading: Task::ready(()),
+            looking_up: Task::ready(()),
         };
+        this.recognize(cx);
         this.load(cx);
+        this.load_releases(cx);
+        this.look_up(cx);
         this
     }
 
-    /// Its cover may have been made since this was opened.
+    /// Its cover may have been made since this was opened, or a song liked.
     fn refresh(&mut self, library: Entity<Library>, cx: &mut Context<Self>) {
-        let mut playlists = library.read(cx).playlists().collections().iter();
+        if self.collection.kind == Kind::LikedSongs
+            && !library.read(cx).is_heart_breaking()
+            && let Some(songs) = library.read(cx).liked_songs()
+        {
+            self.follow_songs(songs.clone());
+        }
+        if let Some(songs) = library.read(cx).changed_songs(&self.collection) {
+            self.follow_songs(songs.clone());
+        }
+        self.recognize(cx);
+        cx.notify();
+    }
+
+    /// More is known about a playlist if it is in the library.
+    fn recognize(&mut self, cx: &App) {
+        let mut playlists = self.library.read(cx).playlists().collections().iter();
         if let Some(current) = playlists.find(|playlist| **playlist == self.collection) {
             self.collection = current.clone();
-            cx.notify();
         }
+    }
+
+    /// Completes an album or artist that was opened by its name.
+    fn look_up(&mut self, cx: &mut Context<Self>) {
+        let known = &self.collection;
+        if !matches!(known.kind, Kind::Album | Kind::Artist) || !known.cover.is_empty() {
+            return;
+        }
+        let known = known.clone();
+        let found = self
+            .library
+            .update(cx, |library, cx| library.look_up(known, cx));
+        self.looking_up = cx.spawn(async move |this, cx| match found.await {
+            Ok(found) => {
+                let _ = this.update(cx, |this, cx| {
+                    this.collection = found;
+                    cx.notify();
+                });
+            }
+            Err(error) => log::error!("Could not look up an album or artist: {error}"),
+        });
+    }
+
+    /// Shows other songs, and keeps the titles of those that stay.
+    fn follow_songs(&mut self, songs: Arc<[String]>) {
+        let Songs::Ready(old) = &self.songs else {
+            return;
+        };
+        if *old == songs {
+            return;
+        }
+        self.details = moved(std::mem::take(&mut self.details), old, &songs);
+        self.chunks.clear();
+        self.songs = Songs::Ready(songs);
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
@@ -127,6 +192,9 @@ impl CollectionPage {
             }
             let first = chunk * CHUNK;
             let last = (first + CHUNK).min(songs.len());
+            if (first..last).all(|ix| self.details.contains_key(&ix)) {
+                continue;
+            }
             let uris = songs[first..last].to_vec();
             let details = self
                 .library
@@ -170,6 +238,42 @@ impl CollectionPage {
         });
     }
 
+    /// The cover of the person's own playlist, which can be pressed to change it.
+    fn editable(&self, art: Div, radius: Pixels, cx: &App) -> Pressable {
+        const COVER: &str = "edit-cover";
+        let (library, playlist) = (self.library.clone(), self.collection.clone());
+        let ring = cx.theme().ring;
+        Pressable::new(COVER)
+            .accessibility_label("Edit playlist")
+            .group(COVER)
+            // Clicking must not take focus, or Space would press this instead of playing.
+            .on_any_mouse_down(|_, window, _| window.prevent_default())
+            .on_click(move |_, window, cx| {
+                let subject = Subject::Known(playlist.clone());
+                playlist_dialog::open(subject, library.clone(), window, cx);
+            })
+            .relative()
+            .flex_none()
+            .size(HEADER_COVER)
+            .rounded(radius)
+            .cursor_pointer()
+            .child(art)
+            .child(
+                h_flex()
+                    .absolute()
+                    .inset_0()
+                    .justify_center()
+                    .rounded(radius)
+                    // Covers are what they are in every theme, and so is what lies on them.
+                    .bg(black().opacity(0.6))
+                    .text_color(white())
+                    .opacity(0.)
+                    .group_hover(COVER, |style| style.opacity(1.))
+                    .child(Icon::new(Glyph::Pencil).size(px(24.))),
+            )
+            .focus_visible(move |style| style.border_2().border_color(ring))
+    }
+
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let collection = &self.collection;
         let theme = cx.theme();
@@ -178,12 +282,27 @@ impl CollectionPage {
             _ => theme.radius_lg,
         };
         let detail = match collection.kind {
-            Kind::Artist => "Popular songs".into(),
+            Kind::Artist => "Artist".into(),
             _ => SharedString::from(&collection.detail),
         };
         let art = artwork(collection, &collection.cover, HEADER_COVER, radius, cx);
+        let art = if collection.rights.details {
+            self.editable(art, radius, cx).into_any_element()
+        } else {
+            art.into_any_element()
+        };
         let playback = self.playback.read(cx);
+        let menu = CollectionMenu {
+            library: self.library.clone(),
+            playback: self.playback.clone(),
+            collection: collection.clone(),
+        };
         let is_empty = matches!(&self.songs, Songs::Ready(songs) if songs.is_empty());
+        let first = match &self.songs {
+            // Shuffled, it could be any of them.
+            Songs::Ready(songs) if !playback.is_shuffled() => songs.first(),
+            _ => None,
+        };
         v_flex()
             .flex_none()
             .px_8()
@@ -213,20 +332,35 @@ impl CollectionPage {
                                 .truncate()
                                 .text_sm()
                                 .text_color(theme.muted_foreground)
-                                .child(detail),
+                                .map(|this| match &*collection.artists {
+                                    [] => this.child(detail),
+                                    artists => this.child(artist_links(artists, &self.library, cx)),
+                                }),
                         )
                         .child(
-                            h_flex().pt_4().child(
-                                Button::new("play-all")
-                                    .primary()
-                                    .icon(Icon::new(Glyph::Play))
-                                    .label("Play")
-                                    .disabled(!playback.is_connected() || is_empty)
-                                    .when(playback.needs_premium(), |this| {
-                                        this.tooltip("Playing music needs Spotify Premium")
-                                    })
-                                    .on_click(cx.listener(|this, _, _, cx| this.play_all(cx))),
-                            ),
+                            h_flex()
+                                .pt_4()
+                                .gap_2()
+                                .child(
+                                    Button::new("play-all")
+                                        .primary()
+                                        .icon(Icon::new(Glyph::Play))
+                                        .label("Play")
+                                        .disabled(!playback.is_connected() || is_empty)
+                                        .when_some(playback.obstacle(), |this, obstacle| {
+                                            this.tooltip(obstacle.explanation())
+                                        })
+                                        .when_some(first, |this, uri| {
+                                            this.on_hover(head_start(&self.playback, uri))
+                                        })
+                                        .on_click(cx.listener(|this, _, _, cx| this.play_all(cx))),
+                                )
+                                .child(
+                                    icon_button("collection-menu", Glyph::Ellipsis, "More", cx)
+                                        .dropdown_menu(move |view, window, cx| {
+                                            menu.fill(view, window, cx)
+                                        }),
+                                ),
                         ),
                 ),
             )
@@ -264,16 +398,35 @@ impl CollectionPage {
         view: Range<usize>,
         _: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Vec<Pressable> {
+    ) -> Vec<AnyElement> {
         let Songs::Ready(songs) = &self.songs else {
             return Vec::new();
         };
         let songs = songs.clone();
         self.load_details(&songs, view.clone(), cx);
-        view.map(|ix| self.render_row(ix, &songs[ix], cx)).collect()
+        view.map(|ix| self.render_row(ix, &songs[ix], cx).into_any_element())
+            .collect()
     }
 
-    fn render_row(&self, ix: usize, uri: &str, cx: &Context<Self>) -> Pressable {
+    fn render_row(&self, ix: usize, uri: &str, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let place = match &self.songs {
+            Songs::Ready(songs) if self.collection.kind == Kind::Playlist => {
+                Some(Place::Playlist(self.collection.clone(), songs.clone(), ix))
+            }
+            _ => None,
+        };
+        let menu = SongMenu {
+            library: self.library.clone(),
+            playback: self.playback.clone(),
+            uri: uri.to_owned(),
+            song: self.details.get(&ix).cloned().flatten(),
+            place,
+        };
+        let row = self.render_song(ix, uri, menu.clone(), cx);
+        menu.on_row(("swipe-song", ix), row)
+    }
+
+    fn render_song(&self, ix: usize, uri: &str, menu: SongMenu, cx: &Context<Self>) -> Pressable {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let playback = self.playback.read(cx);
@@ -283,6 +436,7 @@ impl CollectionPage {
         let can_play = playback.is_connected() && song.is_some();
         let row = song_row(("song", ix), song, can_play, cx)
             .on_click(cx.listener(move |this, _, _, cx| this.play_song(ix, cx)))
+            .on_hover(head_start(&self.playback, uri))
             .child(self.render_leading(ix, song, is_current, cx));
         let Some(song) = song else {
             let gone = details.is_some();
@@ -292,11 +446,12 @@ impl CollectionPage {
                 names_skeleton(cx)
             });
         };
-        row.child(song_names(song, cx))
+        row.child(song_names(song, &self.library, cx))
             .when(self.collection.kind != Kind::Album, |this| {
-                this.child(song_album(song, cx))
+                this.child(song_album(song, &self.library, cx))
             })
-            .child(song_length(song, cx))
+            .child(song_like(&self.library, uri, cx))
+            .child(song_length(song, menu, cx))
     }
 
     /// The song's cover, or its number on an album, where all covers are the same. The current
@@ -322,20 +477,34 @@ impl CollectionPage {
 impl Render for CollectionPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let id = SharedString::from(&self.collection.uri);
+        let contents = div().flex_1().min_h_0();
+        let contents = if self.collection.kind == Kind::Artist {
+            contents
+                .child(self.render_artist(cx))
+                .vertical_scrollbar(&self.artist.list)
+                .into_any_element()
+        } else {
+            contents
+                .child(self.render_songs(cx))
+                .vertical_scrollbar(&self.scroll)
+                .into_any_element()
+        };
         v_flex()
             .size_full()
             // Lets go of the covers when the page closes.
             .image_cache(retain_all(id.clone()))
             .child(self.render_header(cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .child(self.render_songs(cx))
-                    .vertical_scrollbar(&self.scroll),
-            )
+            .child(contents)
             .with_animation(id, Animation::new(FADE), |page, shown| page.opacity(shown))
     }
+}
+
+/// What is known about the songs, by where they are now instead of where they were.
+fn moved<T>(mut details: HashMap<usize, T>, old: &[String], new: &[String]) -> HashMap<usize, T> {
+    let old: HashMap<_, _> = old.iter().enumerate().map(|(ix, uri)| (uri, ix)).collect();
+    let new = new.iter().enumerate();
+    new.filter_map(|(ix, uri)| Some((ix, details.remove(old.get(uri)?)?)))
+        .collect()
 }
 
 fn chunks(view: Range<usize>) -> Range<usize> {
@@ -345,6 +514,14 @@ fn chunks(view: Range<usize>) -> Range<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn titles_move_along_with_their_songs() {
+        let uris = |uris: &[&str]| uris.iter().map(|&uri| uri.to_owned()).collect::<Vec<_>>();
+        let details = HashMap::from([(0, 'a'), (1, 'b')]);
+        let moved = moved(details, &uris(&["a", "b", "c"]), &uris(&["d", "b", "c"]));
+        assert_eq!(moved, HashMap::from([(1, 'b')]));
+    }
 
     #[test]
     fn only_the_chunks_in_view_are_loaded() {

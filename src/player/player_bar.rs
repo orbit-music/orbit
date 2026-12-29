@@ -1,9 +1,11 @@
 use gpui_kit::{
-    App, Context, Div, Entity, FontWeight, ObjectFit, Pixels, SharedString, Window,
+    Anchor, AnyElement, App, Context, Div, Entity, FontWeight, ObjectFit, Pixels, SharedString,
+    Task, Window,
     component::{
         ActiveTheme, Disableable, Icon, Sizable,
         button::{Button, ButtonVariants},
         h_flex,
+        menu::DropdownMenu,
         slider::{Slider, SliderEvent, SliderState},
         v_flex,
     },
@@ -13,10 +15,13 @@ use gpui_kit::{
 };
 
 use super::{
-    NextTrack, Playback, PreviousTrack, ToggleMute, TogglePlay, playback::Track, seek_bar::SeekBar,
+    NextTrack, Playback, PreviousTrack, ToggleMute, TogglePlay, ToggleQueue, playback::Track,
+    seek_bar::SeekBar,
 };
 use crate::{
-    spotify::Repeat,
+    library::{Batch, Library, artist_links, heart, like_label, playlist_items, with_effect},
+    lyrics::ToggleLyrics,
+    spotify::{Obstacle, Repeat, Song},
     ui::{Glyph, icon_button, icon_toggle, timestamp},
 };
 
@@ -25,13 +30,24 @@ const COVER_SIZE: Pixels = px(48.);
 /// The bar along the bottom of the window.
 pub struct PlayerBar {
     playback: Entity<Playback>,
+    library: Entity<Library>,
     seek: Entity<SliderState>,
     seek_bar: Entity<SeekBar>,
     volume: Entity<SliderState>,
+    /// What there is to know about the current song, by its URI. Missing until it is loaded.
+    song: Option<(SharedString, Option<Song>)>,
+    lyrics_open: bool,
+    queue_open: bool,
+    loading: Task<()>,
 }
 
 impl PlayerBar {
-    pub fn new(playback: Entity<Playback>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        playback: Entity<Playback>,
+        library: Entity<Library>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let seek = cx.new(|_| SliderState::new().step(1.));
         let volume = cx.new(|_| SliderState::new().max(1.).step(0.01));
 
@@ -51,18 +67,36 @@ impl PlayerBar {
         .detach();
         cx.observe_in(&playback, window, |this, _, window, cx| {
             this.sync_sliders(window, cx);
+            this.follow_song(cx);
             cx.notify();
         })
         .detach();
+        cx.observe(&library, |_, _, cx| cx.notify()).detach();
 
         let mut this = Self {
-            seek_bar: cx.new(|cx| SeekBar::new(seek.clone(), cx)),
+            seek_bar: cx.new(|cx| SeekBar::new(seek.clone(), playback.clone(), cx)),
             playback,
+            library,
             seek,
             volume,
+            song: None,
+            lyrics_open: false,
+            queue_open: false,
+            loading: Task::ready(()),
         };
         this.sync_sliders(window, cx);
+        this.follow_song(cx);
         this
+    }
+
+    pub fn set_lyrics_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.lyrics_open = open;
+        cx.notify();
+    }
+
+    pub fn set_queue_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.queue_open = open;
+        cx.notify();
     }
 
     /// Moves the sliders to match the playback state, which owns the values.
@@ -86,6 +120,30 @@ impl PlayerBar {
         });
     }
 
+    /// Finds out who made the current song, to link to them.
+    fn follow_song(&mut self, cx: &mut Context<Self>) {
+        let track = self.playback.read(cx).track();
+        let uri = track.map(|track| track.uri().clone());
+        if uri.as_ref() == self.song.as_ref().map(|(uri, _)| uri) {
+            return;
+        }
+        self.song = uri.clone().map(|uri| (uri, None));
+        self.loading = Task::ready(());
+        let Some(uri) = uri else { return };
+        let songs = self
+            .library
+            .update(cx, |library, cx| library.songs(vec![uri.to_string()], cx));
+        self.loading = cx.spawn(async move |this, cx| match songs.await {
+            Ok(songs) => {
+                let _ = this.update(cx, |this, cx| {
+                    this.song = Some((uri, songs.into_iter().next().flatten()));
+                    cx.notify();
+                });
+            }
+            Err(error) => log::warn!("Could not look up the current song: {error}"),
+        });
+    }
+
     fn update_playback(&self, cx: &mut Context<Self>, change: impl FnOnce(&mut Playback)) {
         self.playback.update(cx, |playback, cx| {
             change(playback);
@@ -95,24 +153,42 @@ impl PlayerBar {
 
     fn render_now_playing(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let playback = self.playback.read(cx);
+        let library = self.library.read(cx);
+        let refused = |track: &Track| library.was_refused(track.uri());
         let (title, detail): (SharedString, SharedString) = match playback.track() {
+            Some(track) if refused(track) => {
+                let detail = "Spotify didn't save that. Try again.";
+                (track.title.clone(), detail.into())
+            }
+            Some(track) if playback.is_loading() => (track.title.clone(), "Loading…".into()),
             Some(track) => (track.title.clone(), track.artist.clone()),
             None if playback.is_starting() => ("Starting…".into(), "Getting your music".into()),
             None if playback.is_connected() => (
                 "Nothing playing".into(),
-                "Press play for your liked songs".into(),
-            ),
-            None if playback.needs_premium() => (
-                "Nothing playing".into(),
-                "Playing music needs Spotify Premium".into(),
+                playback
+                    .problem()
+                    .unwrap_or("Press play for your liked songs")
+                    .into(),
             ),
             None if playback.is_connecting() => {
                 ("Nothing playing".into(), "Connecting to Spotify…".into())
             }
             None => (
                 "Nothing playing".into(),
-                "Sign in with Spotify to play music".into(),
+                playback
+                    .obstacle()
+                    .map_or("Sign in with Spotify to play music", Obstacle::explanation)
+                    .into(),
             ),
+        };
+        let song = self.song.as_ref().and_then(|(_, song)| song.as_ref());
+        // Anything else it says there is more important than who made the song.
+        let plain = playback
+            .track()
+            .is_some_and(|track| !playback.is_loading() && !refused(track));
+        let detail: AnyElement = match song.filter(|_| plain) {
+            Some(song) => artist_links(&song.artists, &self.library, cx).into_any_element(),
+            None => detail.into_any_element(),
         };
         h_flex()
             .flex_1()
@@ -136,8 +212,52 @@ impl PlayerBar {
                             .child(detail),
                     ),
             )
-            // Liking needs a part of Spotify that librespot does not cover yet.
-            .child(icon_button("like", Glyph::Heart, "Like (not available yet)", cx).disabled(true))
+            .child(
+                h_flex()
+                    .flex_none()
+                    .gap_1()
+                    .child(self.render_like(cx))
+                    .child(self.render_add(cx)),
+            )
+    }
+
+    /// Likes the current song, once it is known whether it is liked already.
+    fn render_like(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let track = self.playback.read(cx).track();
+        let uri = track.map(|track| track.uri().clone());
+        let known = uri.and_then(|uri| {
+            let liked = self.library.read(cx).is_liked(&uri)?;
+            Some((uri, liked))
+        });
+        let liked = known.as_ref().is_some_and(|(_, liked)| *liked);
+        let effect = known
+            .as_ref()
+            .and_then(|(uri, _)| self.library.read(cx).like_effect(uri));
+        let button = icon_button("like", Glyph::Heart, like_label(liked), cx)
+            .icon(heart(liked, effect, cx))
+            .toggled(liked)
+            .disabled(known.is_none())
+            .when_some(known, |this, (uri, liked)| {
+                this.on_click(cx.listener(move |this, _, _, cx| {
+                    this.library
+                        .update(cx, |library, cx| library.set_liked(&uri, !liked, cx));
+                }))
+            });
+        with_effect(button, effect, cx)
+    }
+
+    /// Adds the current song to a playlist.
+    fn render_add(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let track = self.playback.read(cx).track();
+        let uri = track.map(|track| track.uri().to_string());
+        let connected = self.library.read(cx).is_connected();
+        let library = self.library.clone();
+        icon_button("add-to-playlist", Glyph::ListPlus, "Add to playlist", cx)
+            .disabled(uri.is_none() || !connected)
+            .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, cx| {
+                let batch = Batch::Songs(uri.clone().into_iter().collect());
+                playlist_items(menu, &batch, &library, cx)
+            })
     }
 
     fn render_transport(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -186,6 +306,7 @@ impl PlayerBar {
                     .rounded(px(20.))
                     .mx_1()
                     .icon(Icon::new(play_glyph))
+                    .loading(playback.is_loading())
                     .disabled(!connected)
                     .accessibility_label(play_label)
                     .tooltip_with_action(play_label, &TogglePlay, None)
@@ -248,14 +369,19 @@ impl PlayerBar {
                     .text_color(cx.theme().muted_foreground)
                     .child(time),
             )
-            // Neither has a panel to open yet, so they say so instead of doing nothing.
             .child(
-                icon_button("lyrics", Glyph::MicVocal, "Lyrics (not available yet)", cx)
-                    .disabled(true),
+                icon_toggle("lyrics", Glyph::MicVocal, "Lyrics", self.lyrics_open, cx)
+                    .tooltip_with_action("Lyrics", &ToggleLyrics, None)
+                    .on_click(|_, window, cx| {
+                        window.dispatch_action(Box::new(ToggleLyrics), cx);
+                    }),
             )
             .child(
-                icon_button("queue", Glyph::ListMusic, "Queue (not available yet)", cx)
-                    .disabled(true),
+                icon_toggle("queue", Glyph::ListMusic, "Queue", self.queue_open, cx)
+                    .tooltip_with_action("Queue", &ToggleQueue, None)
+                    .on_click(|_, window, cx| {
+                        window.dispatch_action(Box::new(ToggleQueue), cx);
+                    }),
             )
             .child(
                 icon_button("mute", volume_glyph, mute_label, cx)

@@ -1,23 +1,47 @@
-use std::sync::Arc;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
-use gpui_kit::{Context, Task, prelude::*};
+use gpui_kit::{Context, EventEmitter, Task, prelude::*};
 
-use crate::spotify::{self, Collection, Error, Found, Kind, Song};
+use super::{
+    Open,
+    like_effect::{LONGEST, LikeEffect},
+    likes::Likes,
+};
+use crate::spotify::{self, Collection, Error, Found, Kind, Lyrics, Releases, Song};
+
+/// How long to say that a like was not saved.
+const REFUSAL_SHOWN: Duration = Duration::from_secs(5);
 
 /// The person's library, loaded when they sign in.
 ///
 /// It stays while a lost connection is restored, and is then refreshed.
 pub struct Library {
     /// Present while someone is signed in.
-    source: Option<spotify::Library>,
+    pub(super) source: Option<spotify::Library>,
     /// Someone is about to be signed in.
     connecting: bool,
     /// Begins with the liked songs.
-    playlists: Shelf,
+    pub(super) playlists: Shelf,
+    /// The songs of playlists that were changed here, by URI, until they are loaded again.
+    pub(super) changed: HashMap<Arc<str>, Arc<[String]>>,
+    /// The playlists without a cover of their own.
+    pub(super) made_covers: HashSet<Arc<str>>,
     albums: Shelf,
     artists: Shelf,
     /// Once loaded, so that opening them is instant.
-    liked_songs: Option<Arc<[String]>>,
+    likes: Likes,
+    /// Telling Spotify about likes, by song.
+    saving: HashMap<String, Task<()>>,
+    /// The songs the person just liked or no longer likes, and since when.
+    effects: Vec<(String, bool, Instant)>,
+    /// Says when those are over.
+    settling: Task<()>,
+    /// The song whose like Spotify just refused, for as long as that is shown.
+    refused: Option<(String, Task<()>)>,
     /// Loading what is above. Replacing one cancels it.
     tasks: [Task<()>; 3],
 }
@@ -56,15 +80,24 @@ impl Shelf {
     }
 }
 
+/// Any name of an artist or album in the app can be pressed to see its page.
+impl EventEmitter<Open> for Library {}
+
 impl Library {
     pub fn new() -> Self {
         Self {
             source: None,
             connecting: false,
             playlists: Shelf::Loading,
+            changed: HashMap::new(),
+            made_covers: HashSet::new(),
             albums: Shelf::Loading,
             artists: Shelf::Loading,
-            liked_songs: None,
+            likes: Likes::default(),
+            saving: HashMap::new(),
+            effects: Vec::new(),
+            settling: Task::ready(()),
+            refused: None,
             tasks: std::array::from_fn(|_| Task::ready(())),
         }
     }
@@ -108,7 +141,109 @@ impl Library {
 
     /// The URIs of the liked songs, the latest first, once they are loaded.
     pub fn liked_songs(&self) -> Option<&Arc<[String]>> {
-        self.liked_songs.as_ref()
+        self.likes.songs()
+    }
+
+    /// Whether the person likes this song, once that is known.
+    pub fn is_liked(&self, uri: &str) -> Option<bool> {
+        self.likes.contains(uri)
+    }
+
+    /// Whether the last change to this song's like was just refused.
+    pub fn was_refused(&self, uri: &str) -> bool {
+        self.refused.as_ref().is_some_and(|(song, _)| song == uri)
+    }
+
+    /// What this song's heart is doing, if the person just pressed it.
+    pub fn like_effect(&self, uri: &str) -> Option<LikeEffect> {
+        let mut effects = self.running_effects();
+        effects.find_map(|(song, effect)| (song == uri).then_some(effect))
+    }
+
+    /// Whether a heart is breaking. Lists of liked songs keep its song until that is over, or it
+    /// would not be seen.
+    pub fn is_heart_breaking(&self) -> bool {
+        self.running_effects().any(|(_, effect)| !effect.liked)
+    }
+
+    fn running_effects(&self) -> impl Iterator<Item = (&str, LikeEffect)> {
+        self.effects.iter().filter_map(|(song, liked, since)| {
+            let elapsed = since.elapsed();
+            let liked = *liked;
+            let effect = LikeEffect { liked, elapsed };
+            (!effect.is_over()).then_some((song.as_str(), effect))
+        })
+    }
+
+    fn start_effect(&mut self, uri: &str, liked: bool, cx: &mut Context<Self>) {
+        self.effects
+            .retain(|(song, _, since)| song != uri && since.elapsed() < LONGEST);
+        if cx.reduce_motion() {
+            return;
+        }
+        self.effects.push((uri.to_owned(), liked, Instant::now()));
+        self.settling = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(LONGEST).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        });
+    }
+
+    /// Likes a song or takes that back. It shows at once, and is undone if Spotify refuses.
+    pub fn set_liked(&mut self, uri: &str, liked: bool, cx: &mut Context<Self>) {
+        self.refused = None;
+        self.start_effect(uri, liked, cx);
+        if self.likes.change(uri, liked) {
+            self.save_like(uri.to_owned(), liked, cx);
+        }
+        self.show_likes(cx);
+    }
+
+    fn save_like(&mut self, uri: String, liked: bool, cx: &mut Context<Self>) {
+        let source = self.source.clone();
+        let song = uri.clone();
+        let task = cx.spawn(async move |this, cx| {
+            let saved = match source {
+                Some(source) => source.set_liked(song.clone(), liked).await,
+                None => Err(signed_out()),
+            };
+            let _ = this.update(cx, |this, cx| match saved {
+                Ok(()) => match this.likes.saved(&song, liked) {
+                    Some(liked) => this.save_like(song, liked, cx),
+                    None => drop(this.saving.remove(&song)),
+                },
+                Err(error) => {
+                    log::error!("Could not save a like: {error}");
+                    this.saving.remove(&song);
+                    this.likes.undo(&song);
+                    this.effects.retain(|(uri, ..)| *uri != song);
+                    this.refuse(song, cx);
+                    this.show_likes(cx);
+                }
+            });
+        });
+        self.saving.insert(uri, task);
+    }
+
+    fn refuse(&mut self, uri: String, cx: &mut Context<Self>) {
+        let hide = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(REFUSAL_SHOWN).await;
+            let _ = this.update(cx, |this, cx| {
+                this.refused = None;
+                cx.notify();
+            });
+        });
+        self.refused = Some((uri, hide));
+    }
+
+    /// Brings the number of liked songs up to date.
+    fn show_likes(&mut self, cx: &mut Context<Self>) {
+        let liked = self.liked_collection();
+        if let Shelf::Ready(playlists) = &mut self.playlists
+            && let (Some(first), Some(liked)) = (playlists.first_mut(), liked)
+        {
+            *first = liked;
+        }
+        cx.notify();
     }
 
     pub fn albums(&self) -> &Shelf {
@@ -127,6 +262,7 @@ impl Library {
         for shelf in [&mut self.playlists, &mut self.albums, &mut self.artists] {
             shelf.begin();
         }
+        self.likes.begin_loading();
         cx.notify();
 
         let playlists = source.clone().playlists();
@@ -162,17 +298,10 @@ impl Library {
                 let loaded = saved.await;
                 let _ = this.update(cx, |this, cx| {
                     this.albums.settle(loaded.map(|saved| {
-                        this.liked_songs = Some(saved.songs.into());
+                        this.likes.loaded(saved.songs);
                         saved.albums
                     }));
-                    // The number of liked songs is known now.
-                    let liked = this.liked_collection();
-                    if let Shelf::Ready(playlists) = &mut this.playlists
-                        && let (Some(first), Some(liked)) = (playlists.first_mut(), liked)
-                    {
-                        *first = liked;
-                    }
-                    cx.notify();
+                    this.show_likes(cx);
                 });
             }),
             cx.spawn(async move |this, cx| {
@@ -185,37 +314,65 @@ impl Library {
         ];
     }
 
-    fn set_cover(&mut self, playlist: Collection, cx: &mut Context<Self>) {
+    /// Shows a cover that was made for a playlist without one.
+    pub(super) fn set_cover(&mut self, playlist: Collection, cx: &mut Context<Self>) {
+        let made = self.made_covers.contains(&playlist.uri);
         if let Shelf::Ready(playlists) = &mut self.playlists
             && let Some(shown) = playlists.iter_mut().find(|shown| **shown == playlist)
+            // The person may have chosen one in the meantime.
+            && (made || shown.cover.is_empty())
         {
-            *shown = playlist;
+            self.made_covers.insert(playlist.uri);
+            // The rest may have changed in the meantime.
+            shown.cover = playlist.cover;
+            shown.thumbnail = playlist.thumbnail;
             cx.notify();
         }
     }
 
     fn liked_collection(&self) -> Option<Collection> {
-        let count = self.liked_songs.as_ref().map(|songs| songs.len());
+        let count = self.liked_songs().map(|songs| songs.len());
         Some(self.source.as_ref()?.liked_songs(count))
     }
 
     /// The URIs of the songs in `collection`.
     pub fn songs_in(
-        &self,
+        &mut self,
         collection: &Collection,
         cx: &mut Context<Self>,
     ) -> Task<Result<Arc<[String]>, Error>> {
         if collection.kind == Kind::LikedSongs
-            && let Some(songs) = &self.liked_songs
+            && let Some(songs) = self.liked_songs()
         {
             return Task::ready(Ok(songs.clone()));
         }
+        self.changed.remove(&collection.uri);
         let source = self.source.clone();
         let collection = collection.clone();
         cx.background_spawn(async move {
             let source = source.ok_or_else(signed_out)?;
             Ok(source.songs_in(collection).await?.into())
         })
+    }
+
+    /// An album or artist in full, of which only the name and URI are known.
+    pub fn look_up(
+        &self,
+        known: Collection,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<Collection, Error>> {
+        let source = self.source.clone();
+        cx.background_spawn(async move { source.ok_or_else(signed_out)?.look_up(known).await })
+    }
+
+    /// The albums and singles of the artist with this URI.
+    pub fn releases(
+        &self,
+        artist: Arc<str>,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<Releases, Error>> {
+        let source = self.source.clone();
+        cx.background_spawn(async move { source.ok_or_else(signed_out)?.releases(artist).await })
     }
 
     /// What to show for these songs, or nothing for those that are gone.
@@ -226,6 +383,30 @@ impl Library {
     ) -> Task<Result<Vec<Option<Song>>, Error>> {
         let source = self.source.clone();
         cx.background_spawn(async move { source.ok_or_else(signed_out)?.songs(uris).await })
+    }
+
+    /// The lyrics of the song with this URI, if anyone has them.
+    pub fn lyrics(
+        &self,
+        uri: String,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<Option<Lyrics>, Error>> {
+        let source = self.source.clone();
+        cx.background_spawn(async move { source.ok_or_else(signed_out)?.lyrics(uri).await })
+    }
+
+    /// The same lyrics with the times of the words, if anyone has them.
+    pub fn word_times(
+        &self,
+        uri: String,
+        lyrics: Lyrics,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<Option<Lyrics>, Error>> {
+        let source = self.source.clone();
+        cx.background_spawn(async move {
+            let source = source.ok_or_else(signed_out)?;
+            source.word_times(uri, lyrics).await
+        })
     }
 
     /// Searches all of Spotify, not only what was saved.
@@ -250,7 +431,7 @@ fn keep_covers(playlists: &mut [Collection], old: &[Collection]) {
     }
 }
 
-fn signed_out() -> Error {
+pub(super) fn signed_out() -> Error {
     Error::Unavailable("nobody is signed in".into())
 }
 

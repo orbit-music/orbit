@@ -13,27 +13,40 @@ use gpui_kit::{
     px,
 };
 
-use crate::account::{MIN_PICTURE_SIZE, NewPicture, Square};
+use super::new_picture::{MIN_SIZE as MIN_PICTURE_SIZE, NewPicture, Square};
 
 const VIEW_SIZE: Pixels = px(260.);
 const MAX_ZOOM: f32 = 5.;
 /// How much one pixel of scrolling zooms.
 const SCROLL_SPEED: f32 = 0.004;
 
-/// Shows an image behind a round window. Dragging moves it; scrolling, pinching or the slider
+/// Shows an image behind a window in the shape of the picture. Dragging moves it; scrolling, pinching or the slider
 /// zooms.
 pub struct Cropper {
     picture: NewPicture,
     framing: Framing,
     zoom: Entity<SliderState>,
     pointer: Point<Pixels>,
+    /// How round the corners of the window are.
+    radius: Pixels,
 }
 
 /// Marks a drag as moving the image.
 struct Moving;
 
 impl Cropper {
-    pub fn new(picture: NewPicture, cx: &mut Context<Self>) -> Self {
+    /// For a round picture.
+    pub fn round(picture: NewPicture, cx: &mut Context<Self>) -> Self {
+        Self::new(picture, VIEW_SIZE / 2., cx)
+    }
+
+    /// For a square one.
+    pub fn square(picture: NewPicture, cx: &mut Context<Self>) -> Self {
+        let radius = cx.theme().radius_lg;
+        Self::new(picture, radius, cx)
+    }
+
+    fn new(picture: NewPicture, radius: Pixels, cx: &mut Context<Self>) -> Self {
         let framing = Framing::new(picture.size());
         let zoom = cx.new(|_| {
             SliderState::new()
@@ -53,6 +66,7 @@ impl Cropper {
             framing,
             zoom,
             pointer: Point::default(),
+            radius,
         }
     }
 
@@ -81,7 +95,7 @@ impl Render for Cropper {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Framing { size, center, .. } = self.framing;
         let scale = VIEW_SIZE / self.framing.side();
-        // A border thick enough to reach the corners leaves a round hole.
+        // A border thick enough to reach the corners leaves a hole in the right shape.
         let shade = VIEW_SIZE * 0.25;
         let image = img(self.picture.preview.clone())
             .absolute()
@@ -123,7 +137,7 @@ impl Render for Cropper {
                         div()
                             .absolute()
                             .inset(-shade)
-                            .rounded_full()
+                            .rounded(shade + self.radius)
                             .border(shade)
                             .border_color(cx.theme().list_hover.opacity(0.75)),
                     ),

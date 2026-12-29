@@ -5,8 +5,8 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use super::{
-    Collection, Error, Kind, Library, Song,
-    library::{CARD_COVER, ROW_COVER, is},
+    Collection, Credit, Error, Kind, Library, Song,
+    library::{CARD_COVER, FULL_COVER, ROW_COVER, is},
     runtime,
 };
 
@@ -157,10 +157,14 @@ fn song(track: &Value) -> Option<(String, Song)> {
     let album = &track["albumOfTrack"];
     let song = Song {
         title: text(&track["name"])?,
-        artist: names(track),
-        album: text(&album["name"]).unwrap_or_default(),
+        artists: credits(track),
+        album: Credit {
+            name: text(&album["name"]).unwrap_or_default(),
+            uri: uri(album, "album").map(Arc::from),
+        },
         duration: track["duration"]["totalMilliseconds"].as_f64()? as f32 / 1000.,
         thumbnail: image(&album["coverArt"], ROW_COVER),
+        cover: image(&album["coverArt"], FULL_COVER),
     };
     Some((uri(track, "track")?.to_owned(), song))
 }
@@ -172,6 +176,7 @@ fn artist(artist: &Value) -> Option<Collection> {
         Kind::Artist,
         uri(artist, "artist")?,
         name,
+        Vec::new(),
         "".into(),
         picture,
     )
@@ -183,6 +188,7 @@ fn album(album: &Value) -> Option<Collection> {
         Kind::Album,
         uri,
         &album["name"],
+        credits(album),
         names(album),
         &album["coverArt"],
     )
@@ -192,13 +198,21 @@ fn playlist(playlist: &Value) -> Option<Collection> {
     let owner = text(&playlist["ownerV2"]["data"]["name"]).unwrap_or_default();
     let picture = &playlist["images"]["items"][0];
     let uri = uri(playlist, "playlist")?;
-    collection(Kind::Playlist, uri, &playlist["name"], owner, picture)
+    collection(
+        Kind::Playlist,
+        uri,
+        &playlist["name"],
+        Vec::new(),
+        owner,
+        picture,
+    )
 }
 
 fn collection(
     kind: Kind,
     uri: &str,
     name: &Value,
+    artists: Vec<Credit>,
     detail: Arc<str>,
     picture: &Value,
 ) -> Option<Collection> {
@@ -207,8 +221,10 @@ fn collection(
         uri: uri.into(),
         name: text(name)?,
         detail,
+        artists,
         cover: image(picture, CARD_COVER).into_iter().collect(),
         thumbnail: image(picture, ROW_COVER).into_iter().collect(),
+        rights: Default::default(),
     })
 }
 
@@ -225,13 +241,22 @@ fn text(value: &Value) -> Option<Arc<str>> {
 }
 
 fn names(result: &Value) -> Arc<str> {
-    let artists = result["artists"]["items"].as_array();
-    let names: Vec<_> = artists
-        .into_iter()
-        .flatten()
-        .filter_map(|artist| artist["profile"]["name"].as_str())
-        .collect();
+    let credits = credits(result);
+    let names: Vec<_> = credits.iter().map(|artist| &*artist.name).collect();
     names.join(", ").into()
+}
+
+fn credits(result: &Value) -> Vec<Credit> {
+    let artists = result["artists"]["items"].as_array();
+    let artists = artists.into_iter().flatten();
+    artists
+        .filter_map(|artist| {
+            Some(Credit {
+                name: text(&artist["profile"]["name"])?,
+                uri: uri(artist, "artist").map(Arc::from),
+            })
+        })
+        .collect()
 }
 
 /// The smallest version at least `width` wide, or else the largest. Playlists do not say how wide
@@ -263,10 +288,10 @@ mod tests {
             "name": "Title",
             "duration": { "totalMilliseconds": 61500 },
             "artists": { "items": [
-                { "profile": { "name": "One" } },
+                { "uri": "spotify:artist:1", "profile": { "name": "One" } },
                 { "profile": { "name": "Two" } },
             ] },
-            "albumOfTrack": { "name": "Album", "coverArt": { "sources": [
+            "albumOfTrack": { "uri": "spotify:album:1", "name": "Album", "coverArt": { "sources": [
                 { "url": "https://large", "width": 640 },
                 { "url": "https://small", "width": 64 },
             ] } },
@@ -284,7 +309,13 @@ mod tests {
         assert_eq!(songs.len(), 1);
         let (uri, song) = &songs[0];
         assert_eq!(uri, "spotify:track:1");
-        assert_eq!((&*song.artist, song.duration), ("One, Two", 61.5));
+        assert_eq!(
+            (song.artist_names(), song.duration),
+            ("One, Two".into(), 61.5)
+        );
+        assert_eq!(song.artists[0].uri.as_deref(), Some("spotify:artist:1"));
+        assert_eq!(song.artists[1].uri, None);
+        assert_eq!(song.album.uri.as_deref(), Some("spotify:album:1"));
         assert_eq!(song.thumbnail.as_deref(), Some("https://small"));
     }
 

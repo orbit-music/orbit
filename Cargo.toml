@@ -14,12 +14,17 @@ path = "src/main.rs"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 env_logger = { version = "0.11", default-features = false }
 gpui-kit = { version = "1.2.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11"] }
+http = "1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 log = "0.4"
 protobuf = "3.7"
+reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
+rodio = { version = "0.21", default-features = false, features = ["playback"] }
+roxmltree = "0.21"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+symphonia = { version = "0.5", default-features = false, features = ["aac", "isomp4"] }
+tokio = { version = "1", features = ["macros", "process", "rt-multi-thread", "sync", "time"] }
 uuid = { version = "1", features = ["v4"] }
 
 # Our fork of librespot. Its FORK.md says what is different.
@@ -40,7 +45,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
 
-# Too slow without optimization: decrypting and decoding music, and resizing pictures.
+# Too slow without optimization: decrypting and decoding music, and resizing and drawing pictures.
 [profile.dev.package]
 aes = { opt-level = 3 }
 ctr = { opt-level = 3 }
@@ -49,10 +54,16 @@ image = { opt-level = 3 }
 librespot-audio = { opt-level = 3 }
 librespot-playback = { opt-level = 3 }
 png = { opt-level = 3 }
+resvg = { opt-level = 3 }
 rodio = { opt-level = 3 }
 symphonia-bundle-flac = { opt-level = 3 }
 symphonia-bundle-mp3 = { opt-level = 3 }
+symphonia-codec-aac = { opt-level = 3 }
 symphonia-codec-vorbis = { opt-level = 3 }
 symphonia-core = { opt-level = 3 }
+symphonia-format-isomp4 = { opt-level = 3 }
 symphonia-format-ogg = { opt-level = 3 }
+tiny-skia = { opt-level = 3 }
+ttf-parser = { opt-level = 3 }
+usvg = { opt-level = 3 }
 zune-jpeg = { opt-level = 3 }

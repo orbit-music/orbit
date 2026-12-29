@@ -1,14 +1,24 @@
 //! What the person has saved: playlists, songs, albums and artists.
 
-use std::{cmp::Reverse, sync::Arc};
+use std::{
+    cmp::Reverse,
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use librespot_core::{Session, SpotifyId};
 use librespot_protocol::{
     extension_kind::ExtensionKind,
-    metadata::{self, Image, ImageGroup, image::Size},
-    playlist4_external::{ListAttributes, SelectedListContent},
+    metadata::{self, AlbumGroup, Image, ImageGroup, image::Size},
+    playlist4_external::{ListAttributes, MetaItem, SelectedListContent},
 };
 use protobuf::Message;
+use reqwest::{
+    Method,
+    header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderValue},
+};
+use serde::Serialize;
+use uuid::Uuid;
 
 use super::{Error, runtime};
 
@@ -19,6 +29,8 @@ const BATCH: usize = 50;
 /// Sharp enough for a card in a grid, and for a row in a list.
 pub(super) const CARD_COVER: i32 = 300;
 pub(super) const ROW_COVER: i32 = 64;
+/// The largest there is.
+pub(super) const FULL_COVER: i32 = 640;
 
 /// Reads the person's library and searches Spotify, for as long as the connection lasts.
 #[derive(Clone)]
@@ -40,10 +52,22 @@ pub struct Collection {
     pub name: Arc<str>,
     /// Who made it or how long it is. May be empty.
     pub detail: Arc<str>,
+    /// Who made it, if it is an album.
+    pub artists: Vec<Credit>,
     /// Where to download its cover, and a smaller version. Either one picture, four that make a
     /// grid, or none.
     pub cover: Vec<Arc<str>>,
     pub thumbnail: Vec<Arc<str>>,
+    pub rights: Rights,
+}
+
+/// What the person may change about a playlist.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rights {
+    /// Which songs are in it.
+    pub songs: bool,
+    /// Its name. Only so for their own playlists.
+    pub details: bool,
 }
 
 /// The same collection stays the same when it is renamed or gets another cover.
@@ -53,20 +77,85 @@ impl PartialEq for Collection {
     }
 }
 
+/// The name of an artist or album, and where to find it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Credit {
+    pub name: Arc<str>,
+    /// Missing if Spotify has no page for it.
+    pub uri: Option<Arc<str>>,
+}
+
+impl Credit {
+    /// What the name stands for. Its cover is still to be looked up.
+    pub fn collection(&self) -> Option<Collection> {
+        let uri = self.uri.clone()?;
+        let kind = if is(&uri, "artist") {
+            Kind::Artist
+        } else if is(&uri, "album") {
+            Kind::Album
+        } else {
+            return None;
+        };
+        Some(Collection {
+            kind,
+            uri,
+            name: self.name.clone(),
+            detail: "".into(),
+            artists: Vec::new(),
+            cover: Vec::new(),
+            thumbnail: Vec::new(),
+            rights: Rights::default(),
+        })
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Song {
     pub title: Arc<str>,
-    pub artist: Arc<str>,
-    pub album: Arc<str>,
+    pub artists: Vec<Credit>,
+    pub album: Credit,
     /// Length in seconds.
     pub duration: f32,
     pub thumbnail: Option<Arc<str>>,
+    /// Where to download its cover in full.
+    pub cover: Option<Arc<str>>,
+}
+
+impl Song {
+    pub fn artist_names(&self) -> String {
+        let names: Vec<_> = self.artists.iter().map(|artist| &*artist.name).collect();
+        names.join(", ")
+    }
 }
 
 /// Songs and albums, which Spotify keeps in one list. The latest come first.
 pub struct Saved {
     pub songs: Vec<String>,
     pub albums: Vec<Collection>,
+}
+
+/// What an artist made, the latest first. The covers say the year instead of the artist.
+pub struct Releases {
+    pub albums: Vec<Collection>,
+    pub singles: Vec<Collection>,
+}
+
+/// Adds to one of the person's saved lists, or removes from it. Spotify's own apps send the same,
+/// which is not part of its public API.
+#[derive(Serialize)]
+struct SavedChange<'a> {
+    username: &'a str,
+    set: &'a str,
+    items: [SavedItem<'a>; 1],
+    client_update_id: &'a str,
+}
+
+#[derive(Serialize)]
+struct SavedItem<'a> {
+    uri: &'a str,
+    /// In seconds since 1970.
+    added_at: u64,
+    is_removed: bool,
 }
 
 impl Library {
@@ -81,8 +170,10 @@ impl Library {
             uri: format!("spotify:user:{}:collection", self.0.username()).into(),
             name: "Liked Songs".into(),
             detail: count.map(song_count).unwrap_or_default(),
+            artists: Vec::new(),
             cover: Vec::new(),
             thumbnail: Vec::new(),
+            rights: Rights::default(),
         }
     }
 
@@ -94,7 +185,7 @@ impl Library {
                 let client = self.0.spclient();
                 let page = client.get_rootlist(from, Some(PLAYLISTS_PER_PAGE)).await?;
                 let page: SelectedListContent = parse(&page)?;
-                playlists.extend(playlists_in(&page));
+                playlists.extend(playlists_in(&page, &self.0.username()));
                 let count = page.contents.items.len();
                 from += count;
                 if count == 0 || from >= page.length() as usize {
@@ -139,6 +230,38 @@ impl Library {
         .await
     }
 
+    /// Adds a song to the liked songs or removes it. Doing either twice changes nothing.
+    pub async fn set_liked(self, uri: String, liked: bool) -> Result<(), Error> {
+        runtime::spawn(async move {
+            let now = SystemTime::now().duration_since(UNIX_EPOCH);
+            let change = SavedChange {
+                username: &self.0.username(),
+                set: "collection",
+                items: [SavedItem {
+                    uri: &uri,
+                    added_at: now.unwrap_or_default().as_secs(),
+                    is_removed: !liked,
+                }],
+                client_update_id: &Uuid::new_v4().simple().to_string(),
+            };
+            let body = serde_json::to_vec(&change)
+                .map_err(|error| Error::Unavailable(error.to_string()))?;
+            let json = HeaderValue::from_static("application/json");
+            let headers = HeaderMap::from_iter([(ACCEPT, json.clone()), (CONTENT_TYPE, json)]);
+            self.0
+                .spclient()
+                .request(
+                    &Method::POST,
+                    "/collection/v2/write",
+                    Some(headers),
+                    Some(&body),
+                )
+                .await?;
+            Ok(())
+        })
+        .await
+    }
+
     pub async fn artists(self) -> Result<Vec<Collection>, Error> {
         runtime::spawn(async move {
             let mut uris = self.saved_uris("artist").await?;
@@ -149,6 +272,46 @@ impl Library {
             Ok(artists.into_iter().flatten().collect())
         })
         .await
+    }
+
+    /// An album or artist in full, of which only the URI has to be known.
+    pub async fn look_up(self, known: Collection) -> Result<Collection, Error> {
+        runtime::spawn(async move {
+            let uri = &known.uri;
+            match known.kind {
+                Kind::Album => Ok(album(
+                    uri,
+                    &self.lookup(ExtensionKind::ALBUM_V4, uri).await?,
+                )),
+                Kind::Artist => Ok(artist(
+                    uri,
+                    &self.lookup(ExtensionKind::ARTIST_V4, uri).await?,
+                )),
+                Kind::LikedSongs | Kind::Playlist => Ok(known),
+            }
+        })
+        .await
+    }
+
+    /// The albums and singles of the artist with this URI.
+    pub async fn releases(self, artist: Arc<str>) -> Result<Releases, Error> {
+        runtime::spawn(async move {
+            let artist: metadata::Artist = self.lookup(ExtensionKind::ARTIST_V4, &artist).await?;
+            let (albums, singles) = tokio::try_join!(
+                self.releases_in(&artist.album_group),
+                self.releases_in(&artist.single_group),
+            )?;
+            Ok(Releases { albums, singles })
+        })
+        .await
+    }
+
+    async fn releases_in(&self, groups: &[AlbumGroup]) -> Result<Vec<Collection>, Error> {
+        let uris = newest_versions(groups);
+        let releases = self
+            .describe(ExtensionKind::ALBUM_V4, &uris, release)
+            .await?;
+        Ok(latest_first(releases.into_iter().flatten().collect()))
     }
 
     /// The songs in a collection. For an artist, those are their most popular ones.
@@ -182,6 +345,30 @@ impl Library {
                     Ok(songs_of_artist(&artist, &self.0.country()))
                 }
             }
+        })
+        .await
+    }
+
+    /// The songs in the collection with this URI.
+    pub(super) async fn songs_of(self, uri: Arc<str>) -> Result<Vec<String>, Error> {
+        let kind = if is(&uri, "user") && uri.ends_with(":collection") {
+            Kind::LikedSongs
+        } else if is(&uri, "album") {
+            Kind::Album
+        } else if is(&uri, "artist") {
+            Kind::Artist
+        } else {
+            Kind::Playlist
+        };
+        self.songs_in(Collection {
+            kind,
+            uri,
+            name: "".into(),
+            detail: "".into(),
+            artists: Vec::new(),
+            cover: Vec::new(),
+            thumbnail: Vec::new(),
+            rights: Rights::default(),
         })
         .await
     }
@@ -223,7 +410,7 @@ impl Library {
     }
 
     /// Looks everything up and reads it with `read`, in the same order.
-    async fn describe<M: Message, T>(
+    pub(super) async fn describe<M: Message, T>(
         &self,
         kind: ExtensionKind,
         uris: &[String],
@@ -242,7 +429,7 @@ impl Library {
     }
 }
 
-fn parse<M: Message>(bytes: &[u8]) -> Result<M, Error> {
+pub(super) fn parse<M: Message>(bytes: &[u8]) -> Result<M, Error> {
     M::parse_from_bytes(bytes).map_err(|error| Error::Unavailable(error.to_string()))
 }
 
@@ -252,7 +439,7 @@ pub(super) fn is(uri: &str, kind: &str) -> bool {
 }
 
 /// The list also has the beginnings and ends of folders in it, which are left out.
-fn playlists_in(page: &SelectedListContent) -> Vec<Collection> {
+fn playlists_in(page: &SelectedListContent, username: &str) -> Vec<Collection> {
     let contents = &page.contents;
     contents
         .items
@@ -268,11 +455,21 @@ fn playlists_in(page: &SelectedListContent) -> Vec<Collection> {
                 uri: item.uri().into(),
                 name: about.attributes.name().into(),
                 detail: song_count(about.length().max(0) as usize),
+                artists: Vec::new(),
                 thumbnail: small.or_else(|| cover.clone()).into_iter().collect(),
                 cover: cover.into_iter().collect(),
+                rights: rights(about, username),
             }
         })
         .collect()
+}
+
+fn rights(playlist: &MetaItem, username: &str) -> Rights {
+    let own = playlist.owner_username() == username;
+    Rights {
+        songs: own || playlist.capabilities.can_edit_items(),
+        details: own,
+    }
 }
 
 fn playlist_cover(playlist: &ListAttributes, size: &str) -> Option<Arc<str>> {
@@ -291,9 +488,42 @@ fn album(uri: &str, album: &metadata::Album) -> Collection {
         uri: uri.into(),
         name: album.name().into(),
         detail: names(&album.artist),
+        artists: credits(&album.artist),
         cover: cover(CARD_COVER).into_iter().collect(),
         thumbnail: cover(ROW_COVER).into_iter().collect(),
+        rights: Rights::default(),
     }
+}
+
+/// Year, month and day, the last two of which may be 0.
+type Date = (i32, i32, i32);
+
+fn release(uri: &str, found: &metadata::Album) -> (Date, Collection) {
+    let date = (found.date.year(), found.date.month(), found.date.day());
+    let year = match date.0 {
+        0 => "".into(),
+        year => year.to_string().into(),
+    };
+    let release = Collection {
+        detail: year,
+        ..album(uri, found)
+    };
+    (date, release)
+}
+
+fn latest_first(mut releases: Vec<(Date, Collection)>) -> Vec<Collection> {
+    releases.retain(|(_, release)| !release.name.is_empty());
+    releases.sort_by_key(|(date, _)| Reverse(*date));
+    releases.into_iter().map(|(_, release)| release).collect()
+}
+
+/// Each group has all versions of one album, the current one first.
+fn newest_versions(groups: &[AlbumGroup]) -> Vec<String> {
+    let current = groups.iter().filter_map(|group| group.album.first());
+    current
+        .filter_map(|album| uri_of("album", album.gid()))
+        .map(|uri| uri.to_string())
+        .collect()
 }
 
 fn artist(uri: &str, artist: &metadata::Artist) -> Collection {
@@ -303,19 +533,25 @@ fn artist(uri: &str, artist: &metadata::Artist) -> Collection {
         uri: uri.into(),
         name: artist.name().into(),
         detail: "".into(),
+        artists: Vec::new(),
         cover: portrait(CARD_COVER).into_iter().collect(),
         thumbnail: portrait(ROW_COVER).into_iter().collect(),
+        rights: Rights::default(),
     }
 }
 
-fn song(_: &str, track: &metadata::Track) -> Song {
+pub(super) fn song(_: &str, track: &metadata::Track) -> Song {
     let album = &track.album;
     Song {
         title: track.name().into(),
-        artist: names(&track.artist),
-        album: album.name().into(),
+        artists: credits(&track.artist),
+        album: Credit {
+            name: album.name().into(),
+            uri: uri_of("album", album.gid()),
+        },
         duration: track.duration() as f32 / 1000.,
         thumbnail: cover(&album.cover_group, &album.cover, ROW_COVER),
+        cover: cover(&album.cover_group, &album.cover, FULL_COVER),
     }
 }
 
@@ -360,8 +596,8 @@ fn songs_of_artist(artist: &metadata::Artist, country: &str) -> Vec<String> {
 fn song_uris<'a>(tracks: impl IntoIterator<Item = &'a metadata::Track>) -> Vec<String> {
     tracks
         .into_iter()
-        .filter_map(|track| SpotifyId::from_raw(track.gid()).ok())
-        .map(|id| format!("spotify:track:{}", id.to_base62()))
+        .filter_map(|track| uri_of("track", track.gid()))
+        .map(|uri| uri.to_string())
         .collect()
 }
 
@@ -370,7 +606,22 @@ fn names(artists: &[metadata::Artist]) -> Arc<str> {
     names.join(", ").into()
 }
 
-fn song_count(count: usize) -> Arc<str> {
+fn credits(artists: &[metadata::Artist]) -> Vec<Credit> {
+    let artists = artists.iter();
+    artists
+        .map(|artist| Credit {
+            name: artist.name().into(),
+            uri: uri_of("artist", artist.gid()),
+        })
+        .collect()
+}
+
+fn uri_of(kind: &str, id: &[u8]) -> Option<Arc<str>> {
+    let id = SpotifyId::from_raw(id).ok()?.to_base62();
+    Some(format!("spotify:{kind}:{id}").into())
+}
+
+pub fn song_count(count: usize) -> Arc<str> {
     match count {
         1 => "1 song".into(),
         count => format!("{count} songs").into(),
@@ -401,7 +652,7 @@ fn width_of(image: &Image) -> i32 {
     }
 }
 
-fn image_url(id: &[u8]) -> Option<Arc<str>> {
+pub(super) fn image_url(id: &[u8]) -> Option<Arc<str>> {
     let hex: String = id.iter().map(|byte| format!("{byte:02x}")).collect();
     (!hex.is_empty()).then(|| format!("https://i.scdn.co/image/{hex}").into())
 }
@@ -432,7 +683,7 @@ mod tests {
             about.set_length(1);
             contents.meta_items.push(about);
         }
-        let playlists = playlists_in(&page);
+        let playlists = playlists_in(&page, "me");
         assert_eq!(playlists.len(), 1);
         assert_eq!(&*playlists[0].name, "Morning");
         assert_eq!(&*playlists[0].detail, "1 song");
@@ -456,6 +707,52 @@ mod tests {
         assert_eq!(url(100).as_deref(), Some("https://i.scdn.co/image/02"));
         assert_eq!(url(2000).as_deref(), Some("https://i.scdn.co/image/03"));
         assert_eq!(cover(&ImageGroup::new(), &[], 64), None);
+    }
+
+    #[test]
+    fn songs_know_where_their_artists_and_album_are() {
+        let mut track = metadata::Track::new();
+        for (name, id) in [("One", vec![1; 16]), ("Two", Vec::new())] {
+            let mut artist = metadata::Artist::new();
+            artist.set_name(name.into());
+            artist.set_gid(id);
+            track.artist.push(artist);
+        }
+        track.album.mut_or_insert_default().set_gid(vec![2; 16]);
+        let song = song("", &track);
+        let artist = song.artists[0].collection().unwrap();
+        assert_eq!((artist.kind, &*artist.name), (Kind::Artist, "One"));
+        assert!(song.artists[1].collection().is_none());
+        assert_eq!(song.album.collection().unwrap().kind, Kind::Album);
+    }
+
+    #[test]
+    fn releases_come_latest_first_and_once() {
+        let made = |name: &str, year, month| {
+            let mut album = metadata::Album::new();
+            album.set_name(name.into());
+            let date = album.date.mut_or_insert_default();
+            date.set_year(year);
+            date.set_month(month);
+            release("spotify:album:1", &album)
+        };
+        let found = latest_first(vec![
+            made("Old", 1999, 5),
+            made("New", 2020, 9),
+            made("", 2021, 1),
+            made("Newer", 2020, 10),
+        ]);
+        let names: Vec<_> = found.iter().map(|one| (&*one.name, &*one.detail)).collect();
+        assert_eq!(names, [("Newer", "2020"), ("New", "2020"), ("Old", "1999")]);
+
+        let mut group = AlbumGroup::new();
+        for id in [1, 2] {
+            let mut version = metadata::Album::new();
+            version.set_gid(vec![id; 16]);
+            group.album.push(version);
+        }
+        let current = uri_of("album", &[1; 16]).unwrap();
+        assert_eq!(newest_versions(&[group]), [&*current]);
     }
 
     #[test]

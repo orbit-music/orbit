@@ -1,7 +1,9 @@
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, FontWeight, Hsla, Window,
+    AnyElement, App, Context, Div, Entity, FontWeight, Hsla, SharedString, Window,
     base::{Transition, transition},
-    component::{ActiveTheme, Sizable, button::Button, h_flex, scroll::ScrollableElement, v_flex},
+    component::{
+        ActiveTheme, Icon, Sizable, button::Button, h_flex, scroll::ScrollableElement, v_flex,
+    },
     div, linear_color_stop, linear_gradient,
     prelude::*,
     px,
@@ -11,11 +13,12 @@ use super::{
     Page, ToggleSidebar,
     account_row::account_row,
     layout,
-    row::{Row, cell, icon, title_column},
+    row::{Row, cell, end, title_column},
 };
 use crate::{
     account::Account,
-    library::{Library, Shelf},
+    library::{CollectionMenu, Library, NewPlaylist, Shelf},
+    player::Playback,
     settings::{self, Section},
     ui::{Glyph, bone, fade_in, icon_button, pulse, text_bone},
 };
@@ -23,6 +26,7 @@ use crate::{
 pub struct Sidebar {
     account: Entity<Account>,
     library: Entity<Library>,
+    playback: Entity<Playback>,
     page: Page,
     collapsed: bool,
 }
@@ -33,6 +37,7 @@ impl Sidebar {
         collapsed: bool,
         account: Entity<Account>,
         library: Entity<Library>,
+        playback: Entity<Playback>,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&account, |_, _, cx| cx.notify()).detach();
@@ -47,6 +52,7 @@ impl Sidebar {
         Self {
             account,
             library,
+            playback,
             page,
             collapsed,
         }
@@ -79,7 +85,8 @@ impl Sidebar {
         self.go_to(page, cx);
     }
 
-    fn render_header(&self, title_opacity: f32, cx: &Context<Self>) -> impl IntoElement {
+    fn render_header(&self, expansion: f32, cx: &Context<Self>) -> impl IntoElement {
+        let title_opacity = layout::title_opacity(expansion);
         let label = if self.collapsed {
             "Expand sidebar"
         } else {
@@ -88,12 +95,11 @@ impl Sidebar {
         h_flex()
             .relative()
             .flex_none()
-            .h(layout::CELL)
+            .h(layout::HEADER_HEIGHT)
             .mx(layout::GUTTER)
-            .mb_2()
             .child(
                 cell().opacity(title_opacity).child(
-                    icon(Glyph::Logo)
+                    Icon::new(Glyph::Logo)
                         .size(layout::LOGO_SIZE)
                         .text_color(cx.theme().foreground),
                 ),
@@ -107,7 +113,7 @@ impl Sidebar {
             )
             // Pinned to the right edge, so collapsing carries it into the icon column.
             .child(
-                cell().absolute().top_0().right_0().child(
+                end(expansion).child(
                     icon_button("toggle-sidebar", Glyph::PanelLeft, label, cx)
                         .aria_expanded(!self.collapsed)
                         .tooltip_with_action(label, &ToggleSidebar, None)
@@ -120,26 +126,40 @@ impl Sidebar {
 
     fn render_list(
         &self,
-        title_opacity: f32,
+        expansion: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let title_opacity = layout::title_opacity(expansion);
         let library = self.library.read(cx);
         let shelf = library.playlists();
         let signed_in = library.is_connected();
         let loading = library.is_loading(shelf);
         let failed = signed_in && matches!(shelf, Shelf::Failed);
-        let row_top = layout::row_top(&self.page, shelf.collections());
+        let row_height = layout::row_height(&self.page, shelf.collections());
+        let (rows_above, headings_above) = layout::above_row(&self.page, shelf.collections());
         let playlists = shelf.collections().to_vec();
         let playlists = playlists.into_iter().map(Page::Collection);
-        let highlight_top = transition(
-            "sidebar-highlight",
-            row_top,
-            Transition::new(cx.theme().motion.duration_normal)
-                .easing(cx.theme().motion.easing_move.clone()),
+        let motion = &cx.theme().motion;
+        let glide = Transition::new(motion.duration_normal).easing(motion.easing_move.clone());
+        let rows_above = transition("sidebar-highlight", rows_above, glide.clone(), window, cx);
+        let row_height = transition(
+            "sidebar-highlight-height",
+            row_height,
+            glide.clone(),
             window,
             cx,
         );
+        let headings_above = transition(
+            "sidebar-highlight-headings",
+            headings_above,
+            glide,
+            window,
+            cx,
+        );
+        // Apart from the glide between rows, so the highlight keeps up while the headings close.
+        let highlight_top = rows_above + layout::heading_height(expansion) * headings_above;
+        let side = layout::side(row_height, expansion);
         v_flex()
             .id("sidebar-list")
             .size_full()
@@ -153,24 +173,30 @@ impl Sidebar {
                         div()
                             .absolute()
                             .top(highlight_top)
-                            .w_full()
-                            .h(layout::CELL)
+                            .left(side)
+                            .right(side)
+                            .h(row_height)
                             .rounded(cx.theme().radius)
                             .bg(cx.theme().sidebar_accent),
                     )
-                    .children(self.render_rows(Page::MAIN, title_opacity, cx))
+                    .children(self.render_rows(Page::MAIN, expansion, cx))
                     .when(Page::SHOW_MORE, |this| {
-                        this.child(heading("More", title_opacity, cx))
-                            .children(self.render_rows(Page::MORE, title_opacity, cx))
+                        this.child(heading("More", expansion, cx))
+                            .children(self.render_rows(Page::MORE, expansion, cx))
                     })
                     .when(signed_in || loading, |this| {
-                        this.child(heading("Playlists", title_opacity, cx))
+                        this.child(
+                            heading("Playlists", expansion, cx)
+                                .when(signed_in && title_opacity > 0., |this| {
+                                    this.child(new_playlist_button(title_opacity, cx))
+                                }),
+                        )
                     })
                     .child(if loading {
                         pulse("playlists-loading", playlists_skeleton(title_opacity, cx))
                             .into_any_element()
                     } else {
-                        let rows = self.render_rows(playlists, title_opacity, cx);
+                        let rows = self.render_rows(playlists, expansion, cx);
                         fade_in("playlists", v_flex().children(rows)).into_any_element()
                     })
                     .when(failed, |this| {
@@ -182,7 +208,7 @@ impl Sidebar {
     fn render_rows(
         &self,
         pages: impl IntoIterator<Item = Page>,
-        title_opacity: f32,
+        expansion: f32,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         pages
@@ -190,15 +216,30 @@ impl Sidebar {
             .map(|page| {
                 let selected = self.page == page;
                 let target = page.clone();
-                Row::new(
+                let menu = match &page {
+                    Page::Collection(collection) => Some(CollectionMenu {
+                        library: self.library.clone(),
+                        playback: self.playback.clone(),
+                        collection: collection.clone(),
+                    }),
+                    _ => None,
+                };
+                let row = Row::new(
                     page,
                     cx.listener(move |this, _, window, cx| {
                         this.select(target.clone(), window, cx);
                     }),
                 )
                 .selected(selected)
-                .title_opacity(title_opacity)
-                .into_any_element()
+                .expansion(expansion);
+                let Some(menu) = menu else {
+                    return row.into_any_element();
+                };
+                let row = div()
+                    .id(SharedString::from(&menu.collection.uri))
+                    .flex_none()
+                    .child(row);
+                menu.on(row).into_any_element()
             })
             .collect()
     }
@@ -208,7 +249,6 @@ impl Sidebar {
         v_flex()
             .items_start()
             .gap_2()
-            .pl(layout::ICON_INSET)
             .whitespace_nowrap()
             .text_color(cx.theme().muted_foreground)
             .opacity(title_opacity)
@@ -224,23 +264,37 @@ impl Sidebar {
     }
 }
 
-/// A section heading. Its height remains when collapsed, as the gap between groups of icons.
-fn heading(label: &'static str, title_opacity: f32, cx: &Context<Sidebar>) -> Div {
+/// A section heading. Once collapsed, only a small gap remains of it.
+fn heading(label: &'static str, expansion: f32, cx: &Context<Sidebar>) -> Div {
     div()
         .relative()
         .flex_none()
-        .h(layout::HEADING_HEIGHT)
+        .h(layout::heading_height(expansion))
         .child(
             div()
                 .absolute()
                 .bottom_1p5()
-                .left(layout::ICON_INSET)
+                .left_0()
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)
                 .whitespace_nowrap()
                 .text_color(cx.theme().muted_foreground)
-                .opacity(title_opacity)
+                .opacity(layout::title_opacity(expansion))
                 .child(label),
+        )
+}
+
+/// Ends where the button for collapsing does, level with the heading.
+fn new_playlist_button(opacity: f32, cx: &App) -> Div {
+    div()
+        .absolute()
+        .bottom_0()
+        .right_0()
+        .opacity(opacity)
+        .child(
+            icon_button("new-playlist", Glyph::Plus, "New playlist", cx)
+                .tooltip_with_action("New playlist", &NewPlaylist, None)
+                .on_click(|_, window, cx| window.dispatch_action(Box::new(NewPlaylist), cx)),
         )
 }
 
@@ -249,13 +303,13 @@ fn playlists_skeleton(title_opacity: f32, cx: &App) -> Div {
     const WIDTHS: [f32; 7] = [84., 116., 68., 100., 132., 76., 108.];
     v_flex().children(WIDTHS.map(|width| {
         h_flex()
-            .h(layout::CELL)
+            .h(layout::PLAYLIST_HEIGHT)
             .mb(layout::ROW_GAP)
             .child(
                 cell().child(
                     bone(cx)
                         .size(layout::COVER_SIZE)
-                        .rounded(layout::COVER_SIZE * 0.2),
+                        .rounded(layout::COVER_RADIUS),
                 ),
             )
             .child(title_column(title_opacity).child(text_bone(px(width), cx)))
@@ -292,13 +346,13 @@ impl Render for Sidebar {
             .overflow_hidden()
             .bg(cx.theme().sidebar)
             .text_sm()
-            .child(self.render_header(title_opacity, cx))
+            .child(self.render_header(expansion, cx))
             .child(
                 div()
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    .child(self.render_list(title_opacity, window, cx))
+                    .child(self.render_list(expansion, window, cx))
                     .child(bottom_fade(cx.theme().sidebar)),
             )
             .child(account)

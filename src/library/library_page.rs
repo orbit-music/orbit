@@ -18,8 +18,10 @@ use gpui_kit::{
 use super::{
     Library, Shelf,
     card::{CARD_PADDING, card, card_skeleton, columns},
+    menus::CollectionMenu,
 };
 use crate::{
+    player::Playback,
     spotify::Collection,
     ui::{fade_in, heading, pulse, track_width},
 };
@@ -30,6 +32,7 @@ pub struct Open(pub Collection);
 /// Everything the person saved, as covers in a grid.
 pub struct LibraryPage {
     library: Entity<Library>,
+    playback: Entity<Playback>,
     tab: Tab,
     /// The grid's width, once it has been laid out.
     width: Pixels,
@@ -74,10 +77,15 @@ impl Tab {
 impl EventEmitter<Open> for LibraryPage {}
 
 impl LibraryPage {
-    pub fn new(library: Entity<Library>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        library: Entity<Library>,
+        playback: Entity<Playback>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
         Self {
             library,
+            playback,
             tab: Tab::Playlists,
             width: px(0.),
             scroll: UniformListScrollHandle::new(),
@@ -169,7 +177,12 @@ impl LibraryPage {
             h_flex().children(cards.map(|collection| {
                 let opened = collection.clone();
                 let open = cx.listener(move |_, _, _, cx| cx.emit(Open(opened.clone())));
-                card(collection, card_width, cx).on_click(open)
+                let menu = CollectionMenu {
+                    library: self.library.clone(),
+                    playback: self.playback.clone(),
+                    collection: collection.clone(),
+                };
+                menu.on(card(collection, card_width, cx).on_click(open))
             }))
         })
         .collect()

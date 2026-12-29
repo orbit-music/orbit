@@ -12,20 +12,22 @@ use gpui_kit::{
     px,
 };
 
-use super::{layout, row::cell};
+use super::{
+    layout,
+    row::{cell, end},
+};
 use crate::{
     account::{Account, Status},
     settings::{self, Section},
     ui::{Glyph, avatar, avatar_frame, bone, fade_in, icon_button, pulse, text_bone},
 };
 
-/// Space around the picture. The row reaches this far past the other rows, which keeps the
-/// picture in line with their icons and makes the collapsed row a square.
-const INSET: Pixels = px(4.);
-const HEIGHT: Pixels = px(44.);
-const PICTURE_SIZE: Pixels = layout::CELL;
-/// Leaves room for the settings button.
-const TEXT_WIDTH: Pixels = px(140.);
+const HEIGHT: Pixels = px(48.);
+/// How far the gear is moved to the right. Exactly below the square icon that collapses the sidebar,
+/// its round shape looks too far left.
+const GEAR_SHIFT: Pixels = px(1.);
+/// As large as the covers of the playlists above it.
+const PICTURE_SIZE: Pixels = layout::COVER_SIZE;
 
 /// Shows who is signed in, or signs in when clicked, with a button for the settings beside it.
 pub fn account_row(
@@ -53,7 +55,7 @@ pub fn account_row(
         .foreground(theme.foreground)
         .hover_foreground(theme.foreground);
     let label = SharedString::from(format!("{title}, {detail}"));
-    let width = layout::width(expansion) - (layout::GUTTER - INSET) * 2.;
+    let width = layout::width(expansion) - layout::GUTTER * 2.;
     let person = Button::new("account")
         .custom(variant)
         .w(width)
@@ -70,15 +72,14 @@ pub fn account_row(
                 .flex_none()
                 .w(width)
                 .h(HEIGHT)
-                .pl(INSET)
                 .overflow_hidden()
                 .map(|this| {
                     if matches!(status, Status::Loading | Status::Connecting) {
                         this.child(pulse("account-loading", skeleton(title_opacity, cx)))
                     } else {
                         let person = h_flex()
-                            .gap_3()
-                            .child(picture(status, cx))
+                            .gap(layout::TITLE_GAP)
+                            .child(cell().child(picture(status, cx)))
                             .child(text(title, detail, cx).opacity(title_opacity));
                         this.child(fade_in("account-loaded", person))
                     }
@@ -108,29 +109,22 @@ pub fn account_row(
     let account = account.clone();
     let settings = icon_button("account-settings", Glyph::Settings, "Settings", cx)
         .on_click(move |_, window, cx| settings::open(section, account.clone(), window, cx));
-    div()
-        .flex_none()
-        .px(layout::GUTTER - INSET)
-        .pt_2()
-        .pb_3()
-        .child(
-            div()
-                .relative()
-                .child(person)
-                // Below the button that collapses the sidebar, and gone once it is collapsed.
-                .when(title_opacity > 0., |this| {
-                    this.child(
-                        cell()
-                            .absolute()
-                            .top(INSET)
-                            .right(INSET)
-                            // Or a click would also reach the person behind it.
-                            .occlude()
-                            .opacity(title_opacity)
-                            .child(settings),
-                    )
-                }),
-        )
+    div().flex_none().px(layout::GUTTER).pt_2().pb_2().child(
+        div()
+            .relative()
+            .child(person)
+            // Below the button that collapses the sidebar, and gone once it is collapsed.
+            .when(title_opacity > 0., |this| {
+                this.child(
+                    end(expansion)
+                        .mr(-GEAR_SHIFT)
+                        // Or a click would also reach the person behind it.
+                        .occlude()
+                        .opacity(title_opacity)
+                        .child(settings),
+                )
+            }),
+    )
 }
 
 /// The person's picture, or an outline of someone.
@@ -148,8 +142,8 @@ fn picture(status: &Status, cx: &App) -> Div {
 /// Where the person will be.
 fn skeleton(title_opacity: f32, cx: &App) -> Div {
     h_flex()
-        .gap_3()
-        .child(bone(cx).size(PICTURE_SIZE).rounded_full())
+        .gap(layout::TITLE_GAP)
+        .child(cell().child(bone(cx).size(PICTURE_SIZE).rounded_full()))
         .child(
             v_flex()
                 .gap(px(10.))
@@ -162,7 +156,8 @@ fn skeleton(title_opacity: f32, cx: &App) -> Div {
 fn text(title: SharedString, detail: SharedString, cx: &App) -> Div {
     div()
         .flex_none()
-        .w(TEXT_WIDTH)
+        // Leaves room for the settings button.
+        .w(layout::TITLE_WIDTH - layout::BUTTON_SIZE)
         .text_sm()
         .child(
             div()

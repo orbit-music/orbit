@@ -5,7 +5,7 @@ use gpui_kit::{SharedString, component::IconNamed};
 macro_rules! glyphs {
     ($($variant:ident => $file:literal),* $(,)?) => {
         /// Every icon the app draws. Sources live in `assets/icons` (Lucide, ISC license, except
-        /// for our own logo and those of Spotify and PayPal).
+        /// for our own logo and those of Spotify, PayPal and YouTube).
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum Glyph {
             $($variant),*
@@ -35,21 +35,32 @@ macro_rules! glyphs {
 glyphs! {
     ArrowLeft => "arrow-left",
     AudioLines => "audio-lines",
+    ChevronDown => "chevron-down",
     ChevronRight => "chevron-right",
+    Close => "x",
     Coffee => "coffee",
+    Disc => "disc-3",
+    Ellipsis => "ellipsis",
     Heart => "heart",
     HeartFilled => "heart-filled",
+    HeartLeft => "heart-left",
+    HeartRight => "heart-right",
     History => "history",
     House => "house",
     Library => "library",
+    ListEnd => "list-end",
     ListMusic => "list-music",
+    ListPlus => "list-plus",
+    ListStart => "list-start",
     Logo => "logo",
     Maximize => "maximize-2",
     MicVocal => "mic-vocal",
     PanelLeft => "panel-left",
     Pause => "pause-filled",
     PayPal => "paypal",
+    Pencil => "pencil",
     Play => "play-filled",
+    Plus => "plus",
     Repeat => "repeat",
     RepeatOne => "repeat-1",
     Search => "search",
@@ -59,11 +70,13 @@ glyphs! {
     SkipForward => "skip-forward",
     Sparkles => "sparkles",
     Spotify => "spotify",
+    Trash => "trash",
     User => "user",
     Users => "users",
     VolumeHigh => "volume-2",
     VolumeLow => "volume-1",
     VolumeMuted => "volume-x",
+    YouTube => "youtube",
 }
 
 pub fn load(path: &str) -> Option<&'static [u8]> {

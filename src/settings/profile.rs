@@ -1,8 +1,7 @@
 //! The part of the popup about the account: who the person is on Spotify, and signing out.
 
 use gpui_kit::{
-    AnyElement, App, Context, Entity, Focusable, Hsla, PathPromptOptions, Pixels, SharedString,
-    Window,
+    AnyElement, App, Context, Entity, Focusable, Hsla, Pixels, SharedString, Window,
     component::{
         ActiveTheme, Disableable, WindowExt,
         button::{Button, ButtonVariants},
@@ -15,10 +14,10 @@ use gpui_kit::{
     px,
 };
 
-use super::{cropper::Cropper, popup::row};
+use super::popup::row;
 use crate::{
-    account::{Account, NewPicture, PictureProblem, Status, User},
-    ui::{Warning, avatar},
+    account::{Account, Status, User},
+    ui::{Cropper, PictureProblem, Warning, avatar, choose_picture},
 };
 
 const PICTURE_SIZE: Pixels = px(88.);
@@ -113,26 +112,14 @@ impl Profile {
     }
 
     fn choose_picture(&mut self, cx: &mut Context<Self>) {
-        let chosen = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Choose".into()),
-        });
+        let chosen = choose_picture(cx);
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = chosen.await else {
+            let Some(picture) = chosen.await else {
                 return;
             };
-            let Some(path) = paths.into_iter().next() else {
-                return;
-            };
-            let picture = cx
-                .background_executor()
-                .spawn(async move { NewPicture::read(&path) })
-                .await;
             let _ = this.update(cx, |this, cx| match picture {
                 Ok(picture) => {
-                    let cropper = cx.new(|cx| Cropper::new(picture, cx));
+                    let cropper = cx.new(|cx| Cropper::round(picture, cx));
                     this.set_new_picture(Some(PictureChange::Replace(cropper)), cx);
                 }
                 Err(problem) => this.fail(PictureProblem::message(&problem), cx),
@@ -260,20 +247,23 @@ impl Profile {
                     .child(h_flex().mt_1().gap_2().children(buttons)),
             );
         let account = self.account.clone();
-        let sign_out = Button::new("sign-out")
-            .danger()
-            .label("Sign out")
-            .on_click(move |_, window, cx| {
-                let account = account.clone();
-                Warning {
-                    title: "Sign out of Spotify?",
-                    detail: "The music stops, and you'll need to sign in again to see your library.",
-                    action: "Sign out",
-                }
-                .open(window, cx, move |window, cx| {
-                    Self::sign_out(&account, window, cx);
+        let sign_out =
+            Button::new("sign-out")
+                .danger()
+                .label("Sign out")
+                .on_click(move |_, window, cx| {
+                    let account = account.clone();
+                    Warning {
+                        title: "Sign out of Spotify?".into(),
+                        detail:
+                            "The music stops, and you'll need to sign in again to see your library."
+                                .into(),
+                        action: "Sign out",
+                    }
+                    .open(window, cx, move |window, cx| {
+                        Self::sign_out(&account, window, cx);
+                    });
                 });
-            });
         v_flex()
             .gap_8()
             .child(person)

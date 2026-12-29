@@ -1,6 +1,6 @@
-//! Connecting with a login: who it belongs to and, with Premium, a player.
+//! Connecting with a login: who it belongs to, and a player.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use librespot_connect::{ConnectConfig, Spirc};
 use librespot_core::{
@@ -8,14 +8,21 @@ use librespot_core::{
     spclient::SpClientResult,
 };
 use librespot_playback::{
-    audio_backend,
-    config::{AudioFormat, PlayerConfig},
-    mixer::{self, MixerConfig},
+    config::PlayerConfig,
+    mixer::{self, Mixer, MixerConfig},
 };
 use serde::Deserialize;
 use tokio::{sync::oneshot, time::timeout};
 
-use super::{Error, Events, Library, Login, Player, ProfileEditor, Sound, player, runtime};
+use super::{
+    Error, Events, Library, Login, MusicSource, Obstacle, Player, ProfileEditor, Sound,
+    direct::DirectPlayer,
+    meter::Meter,
+    output::{Line, Output},
+    player::{self, ConnectPlayer},
+    runtime,
+};
+use crate::youtube;
 
 /// The profile is a nicety, so a slow answer does not hold up signing in.
 const PROFILE_PATIENCE: Duration = Duration::from_secs(10);
@@ -29,10 +36,35 @@ pub struct Connection {
     pub profile: Profile,
     pub profile_editor: ProfileEditor,
     pub library: Library,
-    /// Absent without Premium, which Spotify requires for playing music in other apps.
-    pub playback: Option<(Player, Events)>,
+    pub premium: bool,
+    /// Where the player gets its audio.
+    pub source: MusicSource,
+    pub playback: Result<(Player, Events), Obstacle>,
+    pub youtube: YouTubePlayers,
     /// Resolves when the connection is over. Dropping it ends the connection.
     pub closed: oneshot::Receiver<()>,
+}
+
+/// Makes players with audio from YouTube, for as long as the connection lasts.
+#[derive(Clone)]
+pub struct YouTubePlayers {
+    session: Session,
+    library: Library,
+}
+
+impl YouTubePlayers {
+    pub async fn open(self, volume: f32) -> Result<Result<(Player, Events), Obstacle>, Error> {
+        runtime::spawn(async move { self.start(volume) }).await
+    }
+
+    fn start(&self, volume: f32) -> Result<Result<(Player, Events), Obstacle>, Error> {
+        if !youtube::is_available() {
+            return Ok(Err(Obstacle::NeedsDownloader));
+        }
+        let mixer = open_mixer(volume)?;
+        let (player, events) = DirectPlayer::new(self.session.clone(), self.library.clone(), mixer);
+        Ok(Ok((Player::Direct(player), events)))
+    }
 }
 
 pub struct Profile {
@@ -42,7 +74,12 @@ pub struct Profile {
 }
 
 /// Connects, with the player starting out with this sound and `volume` (0 to 1).
-pub async fn connect(login: Login, sound: Sound, volume: f32) -> Result<Connection, Error> {
+pub async fn connect(
+    login: Login,
+    chosen: Option<MusicSource>,
+    sound: Sound,
+    volume: f32,
+) -> Result<Connection, Error> {
     runtime::spawn(async move {
         let config = SessionConfig {
             device_id: login.device_id.clone(),
@@ -57,10 +94,19 @@ pub async fn connect(login: Login, sound: Sound, volume: f32) -> Result<Connecti
         let credentials = cache
             .credentials()
             .ok_or_else(|| Error::Unavailable("Spotify returned no login".into()))?;
-        let playback = if has_premium(&session).await {
-            Some(start_player(&session, credentials.clone(), sound, volume).await?)
-        } else {
-            None
+        let library = Library::new(session.clone());
+        let premium = has_premium(&session).await;
+        let youtube = YouTubePlayers {
+            session: session.clone(),
+            library: library.clone(),
+        };
+        let source = MusicSource::chosen_or_best(chosen, premium);
+        let playback = match source {
+            MusicSource::YouTube => youtube.start(volume)?,
+            MusicSource::Spotify if premium => {
+                Ok(start_player(&session, credentials.clone(), sound, volume).await?)
+            }
+            MusicSource::Spotify => Err(Obstacle::NeedsPremium),
         };
         Ok(Connection {
             login: Login {
@@ -69,8 +115,11 @@ pub async fn connect(login: Login, sound: Sound, volume: f32) -> Result<Connecti
             },
             profile: profile(&session).await,
             profile_editor: ProfileEditor::new(session.clone()),
-            library: Library::new(session),
+            library,
+            premium,
+            source,
             playback,
+            youtube,
             closed,
         })
     })
@@ -92,6 +141,12 @@ async fn watch(session: Session, mut ended: oneshot::Sender<()>) {
     let _ = ended.send(());
 }
 
+fn open_mixer(volume: f32) -> Result<Arc<dyn Mixer>, Error> {
+    let mixer = mixer::find(None).expect("the software mixer is built in")(MixerConfig::default())?;
+    mixer.set_volume(player::to_volume(volume));
+    Ok(mixer)
+}
+
 /// Makes the app one of the person's Spotify devices.
 async fn start_player(
     session: &Session,
@@ -99,9 +154,8 @@ async fn start_player(
     sound: Sound,
     volume: f32,
 ) -> Result<(Player, Events), Error> {
-    let mixer = mixer::find(None).expect("the software mixer is built in")(MixerConfig::default())?;
-    mixer.set_volume(player::to_volume(volume));
-    let output = audio_backend::find(None).expect("an audio backend is built in");
+    let mixer = open_mixer(volume)?;
+    let (meter, line) = (Meter::default(), Line::default());
     let engine = librespot_playback::player::Player::new(
         PlayerConfig {
             bitrate: sound.quality.into(),
@@ -110,14 +164,18 @@ async fn start_player(
         },
         session.clone(),
         mixer.get_soft_volume(),
-        move || output(None, AudioFormat::default()),
+        {
+            let (line, meter, volume) = (line.clone(), meter.clone(), mixer.get_soft_volume());
+            move || Box::new(Output::new(line, meter, volume))
+        },
     );
-    let events = player::events(engine.get_player_event_channel(), session.clone());
+    let events = player::events(engine.get_player_event_channel(), session.clone(), line);
 
     let device = ConnectConfig {
         name: crate::NAME.into(),
         device_type: DeviceType::Computer,
         initial_volume: player::to_volume(volume),
+        emit_set_queue_events: true,
         ..Default::default()
     };
     let (spirc, running) = Spirc::new(
@@ -136,7 +194,13 @@ async fn start_player(
         }
     });
     Ok((
-        Player::new(spirc, engine, mixer, session.username()),
+        Player::Connect(ConnectPlayer::new(
+            spirc,
+            engine,
+            mixer,
+            meter,
+            session.username(),
+        )),
         events,
     ))
 }

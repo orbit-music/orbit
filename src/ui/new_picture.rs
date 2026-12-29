@@ -1,8 +1,8 @@
-//! Turning a file the person chose into a profile picture.
+//! Turning a file the person chose into a profile picture or the cover of a playlist.
 
 use std::{io::Cursor, path::Path, sync::Arc};
 
-use gpui_kit::{Image, ImageFormat};
+use gpui_kit::{App, AppContext, Image, ImageFormat, PathPromptOptions, Task};
 use image::{
     DynamicImage, ImageDecoder, ImageReader, codecs::jpeg::JpegEncoder, imageops::FilterType,
 };
@@ -30,7 +30,21 @@ impl PictureProblem {
     }
 }
 
-/// An image to cut a profile picture from.
+/// Lets the person choose an image file. Nothing comes of it if they change their mind.
+pub fn choose_picture(cx: &mut App) -> Task<Option<Result<NewPicture, PictureProblem>>> {
+    let chosen = cx.prompt_for_paths(PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: false,
+        prompt: Some("Choose".into()),
+    });
+    cx.background_spawn(async move {
+        let path = chosen.await.ok()?.ok()??.into_iter().next()?;
+        Some(NewPicture::read(&path))
+    })
+}
+
+/// An image to cut a picture from.
 #[derive(Clone)]
 pub struct NewPicture {
     pixels: Arc<DynamicImage>,
@@ -83,13 +97,34 @@ impl NewPicture {
         (self.pixels.width(), self.pixels.height())
     }
 
-    /// The finished profile picture. Takes a moment, so not for the interface's thread.
-    pub fn cut(&self, Square { x, y, side }: Square) -> Result<Arc<Image>, PictureProblem> {
+    /// The finished picture. Takes a moment, so not for the interface's thread.
+    pub fn cut(&self, square: Square) -> Result<Arc<Image>, PictureProblem> {
+        encode(&self.part(square))
+    }
+
+    /// The same, but always a JPEG. That is all Spotify takes for playlists.
+    pub fn cut_jpeg(&self, square: Square) -> Result<Arc<Image>, PictureProblem> {
+        let part = self.part(square);
+        if !part.color().has_alpha() {
+            return encode(&part);
+        }
+        // What shines through is black, as in Spotify's own apps.
+        let mut pixels = part.to_rgba8();
+        for pixel in pixels.pixels_mut() {
+            let alpha = u16::from(pixel.0[3]);
+            for color in &mut pixel.0[..3] {
+                *color = (u16::from(*color) * alpha / 255) as u8;
+            }
+        }
+        encode(&DynamicImage::from(pixels).to_rgb8().into())
+    }
+
+    fn part(&self, Square { x, y, side }: Square) -> DynamicImage {
         let mut image = self.pixels.crop_imm(x, y, side, side);
         if side > MAX_SIZE {
             image = image.resize_exact(MAX_SIZE, MAX_SIZE, FilterType::Lanczos3);
         }
-        encode(&image)
+        image
     }
 }
 
@@ -112,7 +147,7 @@ fn encode(image: &DynamicImage) -> Result<Arc<Image>, PictureProblem> {
 
 #[cfg(test)]
 mod tests {
-    use image::{Rgb, RgbImage};
+    use image::{Rgb, RgbImage, Rgba, RgbaImage};
 
     use super::*;
 
@@ -136,6 +171,22 @@ mod tests {
         assert_eq!(cut.dimensions(), (400, 400));
         let Rgb([red, _, blue]) = *cut.get_pixel(5, 200);
         assert!(red < 20 && blue > 235);
+    }
+
+    #[test]
+    fn covers_are_jpegs_with_black_behind_them() {
+        let clear = RgbaImage::from_pixel(300, 300, Rgba([255, 255, 255, 0]));
+        let all = Square {
+            x: 0,
+            y: 0,
+            side: 300,
+        };
+        let cover = NewPicture::new(clear.into())
+            .unwrap()
+            .cut_jpeg(all)
+            .unwrap();
+        assert_eq!(cover.format, ImageFormat::Jpeg);
+        assert!(decode(&cover).to_rgb8().get_pixel(9, 9).0 < [5, 5, 5]);
     }
 
     #[test]

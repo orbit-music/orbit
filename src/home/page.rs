@@ -20,11 +20,12 @@ use super::art::Art;
 use crate::{
     account::{Account, Status},
     library::{
-        CARD_PADDING, Library, Tab, card, card_skeleton, columns, song_cover, song_length,
-        song_names, song_row, song_skeleton, two_columns,
+        CARD_PADDING, CollectionMenu, Library, SongMenu, Tab, card, card_skeleton, columns,
+        head_start, song_cover, song_length, song_like, song_names, song_row, song_skeleton,
+        two_columns,
     },
     player::Playback,
-    spotify::{Collection, Kind, Song},
+    spotify::{Collection, Kind, Obstacle, Song},
     ui::{Glyph, bone, fade_in, pulse, section_title, text_bone, track_width},
 };
 
@@ -43,13 +44,22 @@ pub struct HomePage {
     library: Entity<Library>,
     playback: Entity<Playback>,
     art: Entity<Art>,
-    /// The liked songs that `latest` was loaded for.
+    /// The liked songs, whose titles are in `latest` or on their way there.
     liked_songs: Option<Arc<[String]>>,
-    /// By position in the liked songs. Absent until loaded.
-    latest: Option<Vec<(usize, Song)>>,
+    /// Absent until loaded.
+    latest: Option<Latest>,
     loading: Task<()>,
     /// The width for cards, once it has been laid out.
     width: Pixels,
+}
+
+/// The latest liked songs. They stay together with the list they were loaded for, as another song
+/// may be liked before its title is there.
+#[derive(Default)]
+struct Latest {
+    uris: Arc<[String]>,
+    /// By position in the list.
+    songs: Vec<(usize, Song)>,
 }
 
 impl EventEmitter<Go> for HomePage {}
@@ -60,8 +70,9 @@ struct Shown {
     track: Option<SharedString>,
     playing: bool,
     starting: bool,
+    loading: bool,
     connected: bool,
-    needs_premium: bool,
+    obstacle: Option<Obstacle>,
 }
 
 impl Shown {
@@ -70,8 +81,9 @@ impl Shown {
             track: playback.track().map(|track| track.uri().clone()),
             playing: playback.is_playing(),
             starting: playback.is_starting(),
+            loading: playback.is_loading(),
             connected: playback.is_connected(),
-            needs_premium: playback.needs_premium(),
+            obstacle: playback.obstacle(),
         }
     }
 }
@@ -114,8 +126,9 @@ impl HomePage {
     /// Fetches the titles of the latest liked songs, if those are others than before.
     fn load_latest(&mut self, cx: &mut Context<Self>) {
         cx.notify();
-        let liked = self.library.read(cx).liked_songs().cloned();
-        if liked == self.liked_songs {
+        let library = self.library.read(cx);
+        let liked = library.liked_songs().cloned();
+        if liked == self.liked_songs || library.is_heart_breaking() {
             return;
         }
         self.liked_songs = liked.clone();
@@ -134,7 +147,10 @@ impl HomePage {
                     Ok(songs) => {
                         let songs = songs.into_iter().enumerate();
                         let songs = songs.filter_map(|(ix, song)| Some((ix, song?)));
-                        this.latest = Some(songs.collect());
+                        this.latest = Some(Latest {
+                            uris: liked,
+                            songs: songs.collect(),
+                        });
                     }
                     Err(error) => {
                         log::error!("Could not load the latest liked songs: {error}");
@@ -157,9 +173,8 @@ impl HomePage {
 
     /// Plays the liked songs from this one on, or pauses and resumes it if it is the current one.
     fn play_song(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let Some(songs) = self.liked_songs.clone() else {
-            return;
-        };
+        let Some(latest) = &self.latest else { return };
+        let songs = latest.uris.clone();
         self.playback.update(cx, |playback, cx| {
             playback.play_or_pause(songs, ix);
             cx.notify();
@@ -197,13 +212,23 @@ impl HomePage {
                 Some(_) => (Glyph::Play, "Resume"),
                 None => (Glyph::Play, "Play liked songs"),
             };
+            // Shuffled, it could be any of them.
+            let first = match &self.liked_songs {
+                Some(songs) if playback.track().is_none() && !playback.is_shuffled() => {
+                    songs.first()
+                }
+                _ => None,
+            };
             Button::new("home-play")
                 .primary()
                 .icon(Icon::new(glyph).with_size(px(14.)))
                 .label(label)
                 .disabled(!playback.is_connected())
-                .when(playback.needs_premium(), |this| {
-                    this.tooltip("Playing music needs Spotify Premium")
+                .when_some(playback.obstacle(), |this, obstacle| {
+                    this.tooltip(obstacle.explanation())
+                })
+                .when_some(first, |this, uri| {
+                    this.on_hover(head_start(&self.playback, uri))
                 })
                 .on_click(cx.listener(|this, _, _, cx| this.play_or_pause(cx)))
         };
@@ -246,7 +271,9 @@ impl HomePage {
     fn subtitle(&self, cx: &App) -> SharedString {
         let playback = self.playback.read(cx);
         if let Some(track) = playback.track() {
-            let verb = if playback.is_playing() {
+            let verb = if playback.is_loading() {
+                "Loading"
+            } else if playback.is_playing() {
                 "Playing"
             } else {
                 "Paused on"
@@ -290,11 +317,16 @@ impl HomePage {
             .into_iter()
             .take(columns)
             .map(|collection| {
-                card(&collection, width, cx)
-                    .on_click(cx.listener(move |_, _, _, cx| {
+                let menu = CollectionMenu {
+                    library: self.library.clone(),
+                    playback: self.playback.clone(),
+                    collection: collection.clone(),
+                };
+                let card =
+                    card(&collection, width, cx).on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(Go::Collection(collection.clone()));
-                    }))
-                    .into_any_element()
+                    }));
+                menu.on(card).into_any_element()
             })
             .collect();
         let see_all = cx.listener(move |_, _: &ClickEvent, _, cx| cx.emit(Go::Library(tab)));
@@ -323,22 +355,29 @@ impl HomePage {
                     .child(pulse("latest-loading", shapes))
             });
         };
-        if latest.is_empty() {
+        if latest.songs.is_empty() {
             return None;
         }
         let playback = self.playback.read(cx);
         let can_play = playback.is_connected();
-        let current = |ix: usize| {
-            let uri = self.liked_songs.as_ref().and_then(|songs| songs.get(ix));
-            uri.is_some_and(|uri| playback.is_current(uri))
-        };
-        let rows = latest.iter().map(|(ix, song)| {
+        let rows = latest.songs.iter().map(|(ix, song)| {
             let ix = *ix;
-            song_row(("latest", ix), Some(song), can_play, cx)
+            let uri = &latest.uris[ix];
+            let menu = SongMenu {
+                library: self.library.clone(),
+                playback: self.playback.clone(),
+                uri: uri.to_owned(),
+                song: Some(song.clone()),
+                place: None,
+            };
+            let row = song_row(("latest", ix), Some(song), can_play, cx)
                 .on_click(cx.listener(move |this, _, _, cx| this.play_song(ix, cx)))
-                .child(song_cover(Some(song), current(ix), cx))
-                .child(song_names(song, cx))
-                .child(song_length(song, cx))
+                .on_hover(head_start(&self.playback, uri))
+                .child(song_cover(Some(song), playback.is_current(uri), cx))
+                .child(song_names(song, &self.library, cx))
+                .child(song_like(&self.library, uri, cx))
+                .child(song_length(song, menu.clone(), cx));
+            menu.on_row(("swipe-latest", ix), row).into_any_element()
         });
         let rows = two_columns(rows);
         let see_all = cx.listener(|this, _: &ClickEvent, _, cx| {
