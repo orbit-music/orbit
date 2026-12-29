@@ -11,7 +11,9 @@ mod likes;
 mod links;
 mod menus;
 mod more_button;
+mod notice;
 mod playlist_dialog;
+mod send;
 mod song_row;
 mod store;
 mod swipe;
@@ -27,12 +29,13 @@ use crate::{
 pub use artwork::artwork;
 pub use card::{CARD_PADDING, card, card_skeleton, columns};
 pub use collection_page::{Back, CollectionPage};
-pub use edits::{Deleted, Notice};
+pub use edits::Deleted;
 pub use library_page::{LibraryPage, Open, Tab, message, try_again};
 pub use like_button::{heart, like_label, song_like, with_effect};
 pub use links::{artist_links, credit_link};
-pub use menus::{Batch, CollectionMenu, Place, SongMenu, playlist_items};
+pub use menus::{Batch, CollectionMenu, Place, SongMenu, clear_queue, playlist_items, unqueue};
 pub use more_button::song_length;
+pub use notice::{Notice, say};
 pub use song_row::{
     SONG_ROW, head_start, names_skeleton, song_album, song_cover, song_names, song_row,
     song_skeleton, two_columns,

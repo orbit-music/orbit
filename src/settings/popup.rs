@@ -3,7 +3,7 @@ use gpui_kit::{
     SharedString, Window,
     base::Button as Pressable,
     component::{
-        ActiveTheme, Icon, Selectable, Side, Sizable, WindowExt,
+        ActiveTheme, Disableable, Icon, Selectable, Side, Sizable, WindowExt,
         button::{Button, ButtonVariants},
         dialog::DialogEntrance,
         h_flex,
@@ -27,9 +27,10 @@ use super::{
 };
 use crate::{
     account::Account,
+    local::{self, Local},
     spotify::{MusicSource, Obstacle, SoundQuality},
     theme::Palette,
-    ui::{Brand, Glyph},
+    ui::{Brand, Glyph, Warning},
 };
 
 const WIDTH: Pixels = px(700.);
@@ -229,6 +230,53 @@ impl Popup {
         row("Sensitivity", "How strongly the bars react", slider, cx)
     }
 
+    fn render_local_changes(&self, cx: &Context<Self>) -> impl IntoElement {
+        let is_sending = self.account.read(cx).is_sending();
+        let account = self.account.clone();
+        let forget = Button::new("forget-local")
+            .ghost()
+            .label("Undo all…")
+            .disabled(is_sending)
+            .on_click(move |_, window, cx| {
+                let account = account.clone();
+                Warning {
+                    title: "Undo everything that is only in Orbit?".into(),
+                    detail: "Playlists you made here are deleted for good. Everything else goes \
+                             back to how it is on Spotify."
+                        .into(),
+                    action: "Undo all",
+                    harmful: true,
+                }
+                .open(window, cx, move |_, cx| {
+                    account.update(cx, Account::forget_local);
+                });
+            });
+        let account = self.account.clone();
+        let send = Button::new("send-local")
+            .secondary()
+            .label("Send to Spotify…")
+            .loading(is_sending)
+            .disabled(is_sending)
+            .on_click(move |_, window, cx| {
+                let account = account.clone();
+                Warning {
+                    title: "Send your changes to Spotify?".into(),
+                    detail: sending(local::get(cx)).into(),
+                    action: "Send",
+                    harmful: false,
+                }
+                .open(window, cx, move |_, cx| {
+                    account.update(cx, Account::send_local);
+                });
+            });
+        row(
+            "Changes only in Orbit",
+            "Not on your other devices yet",
+            h_flex().gap_2().child(forget).child(send),
+            cx,
+        )
+    }
+
     fn render_section(&self, cx: &Context<Self>) -> AnyElement {
         let settings = get(cx);
         let section = v_flex().gap_5();
@@ -341,6 +389,23 @@ impl Popup {
                     cx,
                 ))
                 .child(row(
+                    "Save to Spotify",
+                    if settings.save_to_spotify {
+                        "Your likes, playlists and profile are on all your devices"
+                    } else {
+                        "New likes, playlists and profile changes stay in Orbit"
+                    },
+                    toggle(
+                        "Save to Spotify",
+                        settings.save_to_spotify,
+                        |settings, on| settings.save_to_spotify = on,
+                    ),
+                    cx,
+                ))
+                .when(!local::get(cx).is_empty(), |section| {
+                    section.child(self.render_local_changes(cx))
+                })
+                .child(row(
                     "Settings file",
                     "Changes show up as soon as you save it",
                     Button::new("open-file")
@@ -391,6 +456,20 @@ impl Render for Popup {
                 ),
             )
     }
+}
+
+/// What happens when the changes are sent.
+fn sending(local: &Local) -> String {
+    let changes = match local.count() {
+        1 => "One change goes".to_owned(),
+        count => format!("{count} changes go"),
+    };
+    let removed = if local.has_removed() {
+        " Playlists you deleted here are deleted there too."
+    } else {
+        ""
+    };
+    format!("{changes} to your account and all your devices.{removed}")
 }
 
 fn brand(source: MusicSource) -> Brand {

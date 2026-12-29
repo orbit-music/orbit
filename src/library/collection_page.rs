@@ -231,9 +231,19 @@ impl CollectionPage {
     }
 
     fn play_all(&mut self, cx: &mut Context<Self>) {
+        let differs = self.library.read(cx).has_other_songs(&self.collection, cx);
+        let songs = match &self.songs {
+            Songs::Ready(songs) if differs => Some(songs.clone()),
+            // They play as soon as they are there and this is pressed again.
+            _ if differs => return,
+            _ => None,
+        };
         let source = Source::Collection(self.collection.uri.clone());
         self.playback.update(cx, |playback, cx| {
-            playback.play(source);
+            match songs {
+                Some(songs) => playback.play_all(songs),
+                None => playback.play(source),
+            }
             cx.notify();
         });
     }
@@ -423,7 +433,7 @@ impl CollectionPage {
             place,
         };
         let row = self.render_song(ix, uri, menu.clone(), cx);
-        menu.on_row(("swipe-song", ix), row)
+        menu.on_row(("swipe-song", ix), row, cx)
     }
 
     fn render_song(&self, ix: usize, uri: &str, menu: SongMenu, cx: &Context<Self>) -> Pressable {

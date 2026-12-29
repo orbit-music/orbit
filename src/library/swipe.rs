@@ -1,4 +1,4 @@
-//! Swiping a song to the right with two fingers adds it to the queue.
+//! Swiping a row sideways with two fingers does something with it.
 
 use std::{
     rc::Rc,
@@ -7,18 +7,16 @@ use std::{
 
 use gpui_kit::{
     AnyElement, App, Context, ElementId, Global, Hsla, Pixels, Point, RenderOnce, ScrollEvent,
-    Task, TouchPhase, Window, black,
+    Task, TouchPhase, Window,
     component::{ActiveTheme, Icon, h_flex},
     div,
     prelude::*,
-    px, rgb,
+    px,
 };
 
 use crate::ui::Glyph;
 
-/// The same as Spotify's, in every theme.
-const GREEN: u32 = 0x1ed760;
-/// Letting go adds the song from this distance on.
+/// Letting go counts from this distance on.
 const ENOUGH: f32 = 72.;
 /// Past that, the row follows less and less, and never further than this.
 const FURTHEST: f32 = 104.;
@@ -43,7 +41,7 @@ enum Step {
     Scroll,
     /// Nothing moves, not even the page.
     Hold,
-    /// The fingers are this far to the right of where they started.
+    /// The fingers are this far to the right of where they started, or to the left if negative.
     Pull(f32),
     /// The fingers left the trackpad.
     LetGo,
@@ -115,12 +113,13 @@ impl Gesture {
 
 /// How far the row goes along.
 fn offset(pulled: f32) -> f32 {
-    if pulled <= ENOUGH {
-        return pulled.max(0.);
+    let distance = pulled.abs();
+    if distance <= ENOUGH {
+        return pulled;
     }
     let room = FURTHEST - ENOUGH;
-    let beyond = pulled - ENOUGH;
-    ENOUGH + room * beyond / (beyond + room * 2.)
+    let beyond = distance - ENOUGH;
+    (ENOUGH + room * beyond / (beyond + room * 2.)).copysign(pulled)
 }
 
 /// Where one row is.
@@ -135,13 +134,13 @@ struct Row {
 
 impl Row {
     fn is_enough(&self) -> bool {
-        self.pulled >= ENOUGH
+        self.pulled.abs() >= ENOUGH
     }
 
     /// Sends the row back. Returns whether it was pulled far enough.
     fn let_go(&mut self, cx: &mut Context<Self>) -> bool {
         self.quiet = None;
-        if self.pulled <= 0. || self.let_go.is_some() {
+        if self.pulled == 0. || self.let_go.is_some() {
             return false;
         }
         self.let_go = Some(Instant::now());
@@ -163,25 +162,36 @@ impl Row {
     }
 }
 
-type OnSwipe = Rc<dyn Fn(&mut App)>;
+/// What swiping in one direction does.
+#[derive(Clone)]
+pub struct Swipe {
+    pub glyph: Glyph,
+    pub color: Hsla,
+    /// The icon's color on top of that.
+    pub on_color: Hsla,
+    pub act: Rc<dyn Fn(&mut App)>,
+}
 
-/// A row that can be swiped to the right.
+/// A row that can be swiped to the right, and maybe to the left.
 #[derive(IntoElement)]
 pub struct Swipeable {
     id: ElementId,
     contents: AnyElement,
-    on_swipe: OnSwipe,
+    right: Swipe,
+    left: Option<Swipe>,
 }
 
 pub fn swipeable(
     id: impl Into<ElementId>,
     contents: impl IntoElement,
-    on_swipe: impl Fn(&mut App) + 'static,
+    right: Swipe,
+    left: Option<Swipe>,
 ) -> Swipeable {
     Swipeable {
         id: id.into(),
         contents: contents.into_any_element(),
-        on_swipe: Rc::new(on_swipe),
+        right,
+        left,
     }
 }
 
@@ -194,40 +204,46 @@ impl RenderOnce for Swipeable {
         if moving {
             window.request_animation_frame();
         }
-        let green = Hsla::from(rgb(GREEN));
-        let (background, icon) = if is_enough {
-            (green, black())
-        } else {
-            (green.opacity(0.2), green)
-        };
         let radius = cx.theme().radius;
         let leaving = row.clone();
-        let on_swipe = self.on_swipe;
+        let (right, left) = (self.right, self.left);
+        let shown = if offset < 0. {
+            left.as_ref()
+        } else {
+            Some(&right)
+        };
+        let strip = shown.filter(|_| offset != 0.).map(|swipe| {
+            let (background, icon) = if is_enough {
+                (swipe.color, swipe.on_color)
+            } else {
+                (swipe.color.opacity(0.2), swipe.color)
+            };
+            h_flex()
+                .absolute()
+                .top_0()
+                .map(|this| match offset < 0. {
+                    true => this.right_0(),
+                    false => this.left_0(),
+                })
+                .h_full()
+                // Leaves a gap to the row.
+                .w(px((offset.abs() - 4.).max(0.)))
+                .justify_center()
+                .overflow_hidden()
+                .rounded(radius)
+                .bg(background)
+                .child(
+                    Icon::new(swipe.glyph)
+                        .flex_none()
+                        .size(px(18.))
+                        .text_color(icon),
+                )
+        });
         div()
             .id((self.id, "swipe"))
             .relative()
             .w_full()
-            .when(offset > 0., |this| {
-                this.overflow_hidden().child(
-                    h_flex()
-                        .absolute()
-                        .left_0()
-                        .top_0()
-                        .h_full()
-                        // Leaves a gap to the row.
-                        .w(px((offset - 4.).max(0.)))
-                        .justify_center()
-                        .overflow_hidden()
-                        .rounded(radius)
-                        .bg(background)
-                        .child(
-                            Icon::new(Glyph::ListEnd)
-                                .flex_none()
-                                .size(px(18.))
-                                .text_color(icon),
-                        ),
-                )
-            })
+            .when_some(strip, |this, strip| this.overflow_hidden().child(strip))
             .child(div().relative().left(px(offset)).child(self.contents))
             // Nothing says so if the fingers leave while the pointer is elsewhere.
             .on_hover(move |there, _, cx| {
@@ -247,16 +263,20 @@ impl RenderOnce for Swipeable {
                     Step::Scroll => return,
                     Step::Hold => {}
                     Step::Pull(pulled) => row.update(cx, |row, cx| {
+                        let pulled = match &left {
+                            Some(_) => pulled,
+                            None => pulled.max(0.),
+                        };
                         row.pulled = pulled;
                         row.let_go = None;
                         row.quiet = (!tells).then(|| {
-                            let on_swipe = on_swipe.clone();
+                            let act = act(pulled, &right, left.as_ref());
                             cx.spawn(async move |row, cx| {
                                 cx.background_executor().timer(PAUSE).await;
                                 cx.update(|cx| {
                                     let enough = row.update(cx, |row, cx| row.let_go(cx));
                                     if let Ok(true) = enough {
-                                        on_swipe(cx);
+                                        act(cx);
                                     }
                                 });
                             })
@@ -264,9 +284,10 @@ impl RenderOnce for Swipeable {
                         cx.notify();
                     }),
                     Step::LetGo => {
+                        let pulled = row.read(cx).pulled;
                         let enough = row.update(cx, |row, cx| row.let_go(cx));
                         if enough && event.touch_phase != TouchPhase::Cancelled {
-                            on_swipe(cx);
+                            act(pulled, &right, left.as_ref())(cx);
                         }
                     }
                 }
@@ -274,6 +295,12 @@ impl RenderOnce for Swipeable {
                 cx.stop_propagation();
             })
     }
+}
+
+/// What to do for a row that was pulled this way.
+fn act(pulled: f32, right: &Swipe, left: Option<&Swipe>) -> Rc<dyn Fn(&mut App)> {
+    let swipe = left.filter(|_| pulled < 0.).unwrap_or(right);
+    swipe.act.clone()
 }
 
 #[cfg(test)]
@@ -344,8 +371,9 @@ mod tests {
     }
 
     #[test]
-    fn rows_only_go_right_and_not_too_far() {
-        assert_eq!(offset(-50.), 0.);
+    fn rows_go_both_ways_but_not_too_far() {
+        assert_eq!(offset(-50.), -50.);
+        assert_eq!(offset(-200.), -offset(200.));
         assert_eq!(offset(ENOUGH), ENOUGH);
         assert!(offset(ENOUGH + 20.) > ENOUGH);
         assert!(offset(5000.) < FURTHEST);

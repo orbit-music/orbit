@@ -3,7 +3,13 @@ use std::time::Duration;
 use gpui_kit::{
     Anchor, Animation, AnimationExt, Context, Div, Entity, FocusHandle, Pixels, Task, Window,
     base::{Transition, transition},
-    component::{ActiveTheme, Theme, WindowExt, h_flex, notification::Notification, v_flex},
+    component::{
+        ActiveTheme, Sizable, Theme, WindowExt,
+        button::{Button, ButtonVariants},
+        h_flex,
+        notification::Notification,
+        v_flex,
+    },
     div,
     prelude::*,
     px, relative,
@@ -34,6 +40,8 @@ const FADE: Duration = Duration::from_millis(250);
 
 /// How long a note about something that was done stays.
 const NOTE_SHOWN: Duration = Duration::from_secs(3);
+/// Long enough to decide.
+const NOTE_WITH_UNDO_SHOWN: Duration = Duration::from_secs(6);
 const NOTE_WIDTH: Pixels = px(300.);
 /// Above the player.
 const NOTE_BOTTOM: Pixels = px(116.);
@@ -162,13 +170,28 @@ impl Workspace {
         notes.width = NOTE_WIDTH;
         cx.subscribe(&library, |this, _, Deleted(uri), cx| this.leave(uri, cx))
             .detach();
-        cx.subscribe_in(&library, window, |_, _, Notice(text), window, cx| {
+        cx.subscribe_in(&library, window, |_, _, notice: &Notice, window, cx| {
             let note = Notification::new()
                 .id::<Note>()
-                .message(text.clone())
+                .message(notice.text.clone())
                 .placement(Anchor::BottomCenter)
-                .closable(false)
-                .timeout(Some(NOTE_SHOWN));
+                .closable(false);
+            let note = match notice.undo.clone() {
+                Some(undo) => note
+                    .action(move |_, _, cx| {
+                        let undo = undo.clone();
+                        Button::new("undo")
+                            .ghost()
+                            .small()
+                            .label("Undo")
+                            .on_click(cx.listener(move |note, _, window, cx| {
+                                undo.run(cx);
+                                note.dismiss(window, cx);
+                            }))
+                    })
+                    .timeout(Some(NOTE_WITH_UNDO_SHOWN)),
+                None => note.timeout(Some(NOTE_SHOWN)),
+            };
             window.push_notification(note, cx);
         })
         .detach();

@@ -33,7 +33,11 @@ use crate::spotify::{
 };
 
 enum Order {
-    Play { audio: Arc<[u8]>, paused: bool },
+    Play {
+        audio: Arc<[u8]>,
+        from: u32,
+        paused: bool,
+    },
     Pause,
     Resume,
     Seek(u32),
@@ -92,10 +96,15 @@ impl Speaker {
         }
     }
 
-    pub fn play(&mut self, audio: Arc<[u8]>, paused: bool) {
+    /// Begins at the position `from`, in milliseconds.
+    pub fn play(&mut self, audio: Arc<[u8]>, from: u32, paused: bool) {
         self.song += 1;
-        self.position.store(0, Ordering::Relaxed);
-        self.order(Order::Play { audio, paused });
+        self.position.store(from, Ordering::Relaxed);
+        self.order(Order::Play {
+            audio,
+            from,
+            paused,
+        });
     }
 
     pub fn pause(&self) {
@@ -184,12 +193,18 @@ impl Playing {
 
     fn follow(&mut self, order: Order) -> Result<(), String> {
         match order {
-            Order::Play { audio, paused } => {
-                self.decoder = Some(Decoder::new(audio)?);
+            Order::Play {
+                audio,
+                from,
+                paused,
+            } => {
+                let (decoder, position) = Decoder::begin(audio, from)?;
+                self.decoder = Some(decoder);
+                self.position.store(position, Ordering::Relaxed);
                 self.line.forget();
                 if paused {
                     self.halt();
-                    self.report(Report::Paused(0));
+                    self.report(Report::Paused(position));
                 } else {
                     self.start()?;
                 }
@@ -282,6 +297,18 @@ struct Decoder {
 }
 
 impl Decoder {
+    /// Goes to this position, or to the start if there is no such place. Returns which it is.
+    fn begin(audio: Arc<[u8]>, from: u32) -> Result<(Self, u32), String> {
+        let mut decoder = Self::new(audio.clone())?;
+        if from == 0 {
+            return Ok((decoder, 0));
+        }
+        match decoder.seek(from) {
+            Ok(position) => Ok((decoder, position)),
+            Err(_) => Ok((Self::new(audio)?, 0)),
+        }
+    }
+
     fn new(audio: Arc<[u8]>) -> Result<Self, String> {
         let source = MediaSourceStream::new(Box::new(Cursor::new(audio)), Default::default());
         let file = IsoMp4Reader::try_new(source, &FormatOptions::default())

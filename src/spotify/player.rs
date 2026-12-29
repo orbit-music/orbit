@@ -80,6 +80,16 @@ pub enum Source {
     },
 }
 
+/// Goes on where the person left off.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Resume {
+    /// Where in the first song to begin, in seconds.
+    pub position: f32,
+    /// The songs that come after it if they are shuffled. Spotify cannot be told, and shuffles
+    /// them anew.
+    pub upcoming: Vec<String>,
+}
+
 /// Plays music until it is dropped.
 ///
 /// Commands return at once. What comes of them arrives as [`Events`].
@@ -102,8 +112,8 @@ macro_rules! either {
 
 impl Player {
     /// Starts playing, taking over from any other device.
-    pub fn play(&self, source: Source, options: PlayOptions) {
-        either!(self, player => player.play(source, options))
+    pub fn play(&self, source: Source, options: PlayOptions, resume: Resume) {
+        either!(self, player => player.play(source, options, resume))
     }
 
     /// Shows how loud the music is.
@@ -209,9 +219,10 @@ impl ConnectPlayer {
     }
 
     /// Starts playing, taking over from any other device.
-    pub fn play(&self, source: Source, options: PlayOptions) {
+    pub fn play(&self, source: Source, options: PlayOptions, resume: Resume) {
         let mut request = LoadRequestOptions {
             start_playing: true,
+            seek_to: milliseconds(resume.position),
             context_options: Some(LoadContextOptions::Options(Options {
                 shuffle: options.shuffled,
                 repeat: options.repeat != Repeat::Off,
@@ -249,7 +260,7 @@ impl ConnectPlayer {
     }
 
     pub fn seek(&self, seconds: f32) {
-        self.send(self.device.set_position_ms((seconds * 1000.) as u32));
+        self.send(self.device.set_position_ms(milliseconds(seconds)));
     }
 
     /// Spotify can only add to the end or clear all of it.
@@ -272,7 +283,7 @@ impl ConnectPlayer {
             }
             Spot::Upcoming(first) => {
                 let uris = up_next.upcoming.clone().into();
-                self.play(Source::Songs { uris, first }, options);
+                self.play(Source::Songs { uris, first }, options, Resume::default());
             }
         }
     }
@@ -317,7 +328,7 @@ impl Drop for ConnectPlayer {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Track {
     pub uri: String,
     pub title: String,
@@ -392,6 +403,13 @@ pub(super) fn events(mut source: PlayerEventChannel, session: Session, line: Lin
     events
 }
 
+/// The cover of the song with this URI, small enough for the player bar.
+pub(super) async fn cover(session: &Session, uri: &str) -> Option<Vec<u8>> {
+    let uri = SpotifyUri::from_uri(uri).ok()?;
+    let item = AudioItem::get_file(session, uri).await.ok()?;
+    fetch_image(session, cover_url(&item.covers)?).await
+}
+
 /// Sends the item's cover once it is there.
 pub(super) fn send_cover(
     item: &AudioItem,
@@ -461,8 +479,12 @@ fn cover_url(covers: &[CoverImage]) -> Option<&str> {
         .map(|cover| cover.url.as_str())
 }
 
-fn seconds(milliseconds: u32) -> f32 {
+pub(super) fn seconds(milliseconds: u32) -> f32 {
     milliseconds as f32 / 1000.
+}
+
+pub(super) fn milliseconds(seconds: f32) -> u32 {
+    (seconds * 1000.) as u32
 }
 
 pub(super) fn to_volume(volume: f32) -> u16 {

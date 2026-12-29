@@ -10,7 +10,7 @@ use crate::{
     account::Account,
     library::Library,
     onboarding::{Onboarding, Stage},
-    player::Playback,
+    player::{Keeper, Playback},
     settings,
 };
 
@@ -24,6 +24,7 @@ struct Windows {
     library: Entity<Library>,
     account: Entity<Account>,
     onboarding: Entity<Onboarding>,
+    _keeper: Entity<Keeper>,
     /// The window on screen, and what it is for.
     current: Option<(Stage, AnyWindowHandle)>,
     /// The next window is on its way.
@@ -53,16 +54,24 @@ impl Windows {
                 .update(cx, |playback, _| playback.set_sound(sound));
         });
         let library = cx.new(|_| Library::new());
+        cx.observe(&library, |this, library, cx| {
+            let songs = library.read(cx).other_liked_songs(cx);
+            this.playback
+                .update(cx, |playback, _| playback.set_liked_songs(songs));
+        })
+        .detach();
         let source = settings::get(cx).music_from;
         let account = cx.new(|cx| Account::new(playback.clone(), library.clone(), source, cx));
         let onboarding = cx.new(|cx| Onboarding::new(account.clone(), cx));
         cx.observe(&onboarding, |this, _, cx| this.follow(cx))
             .detach();
+        let keeper = cx.new(|cx| Keeper::new(playback.clone(), cx));
         Self {
             playback,
             library,
             account,
             onboarding,
+            _keeper: keeper,
             current: None,
             opening: false,
         }

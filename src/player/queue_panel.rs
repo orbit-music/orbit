@@ -21,8 +21,8 @@ use gpui_kit::{
 use super::{Playback, ToggleQueue};
 use crate::{
     library::{
-        Library, Place, SONG_ROW, SongMenu, head_start, names_skeleton, song_cover, song_names,
-        song_row,
+        Library, Place, SONG_ROW, SongMenu, clear_queue, head_start, names_skeleton, song_cover,
+        song_names, song_row, unqueue,
     },
     spotify::{Song, Spot, UpNext},
     ui::{Glyph, icon_button},
@@ -235,7 +235,7 @@ impl QueuePanel {
                         .label("Clear")
                         .mb(px(4.))
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.update_playback(cx, Playback::clear_queue);
+                            clear_queue(&this.library, &this.playback, cx);
                         })),
                 )
             })
@@ -278,7 +278,8 @@ impl QueuePanel {
             Row::Next(Spot::Queued(ix)) => self.arrangeable(contents, ix, song, cx),
             _ => contents,
         };
-        menu.on_row(("swipe-next", ix), contents).into_any_element()
+        menu.on_row(("swipe-next", ix), contents, cx)
+            .into_any_element()
     }
 
     /// Lets a queued song be dragged to another place, or removed.
@@ -317,7 +318,7 @@ impl QueuePanel {
                         cx.listener(move |this, _, _, cx| {
                             // The row would play the song.
                             cx.stop_propagation();
-                            this.update_playback(cx, |playback| playback.unqueue(ix));
+                            unqueue(ix, &this.library, &this.playback, cx);
                         }),
                     ),
                 ),

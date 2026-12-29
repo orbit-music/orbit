@@ -20,7 +20,7 @@ use reqwest::{
 use serde::Serialize;
 use uuid::Uuid;
 
-use super::{Error, runtime};
+use super::{Error, player, runtime};
 
 const PLAYLISTS_PER_PAGE: usize = 120;
 const SAVED_PER_PAGE: u32 = 300;
@@ -163,6 +163,16 @@ impl Library {
         Self(session)
     }
 
+    pub fn username(&self) -> String {
+        self.0.username()
+    }
+
+    /// The cover of a song, as an encoded image.
+    pub async fn cover(self, uri: String) -> Option<Vec<u8>> {
+        let cover = runtime::spawn(async move { Ok(player::cover(&self.0, &uri).await) });
+        cover.await.ok().flatten()
+    }
+
     /// The liked songs as a collection. How many there are may not be known yet.
     pub fn liked_songs(&self, count: Option<usize>) -> Collection {
         Collection {
@@ -197,8 +207,11 @@ impl Library {
     }
 
     /// Makes a cover for a playlist without one, from the albums its first songs are on.
-    pub async fn with_cover(self, playlist: Collection) -> Result<Collection, Error> {
-        let mut songs = self.clone().songs_in(playlist.clone()).await?;
+    pub async fn with_cover(
+        self,
+        playlist: Collection,
+        mut songs: Vec<String>,
+    ) -> Result<Collection, Error> {
         songs.truncate(BATCH);
         let covers = runtime::spawn(async move {
             self.describe(ExtensionKind::TRACK_V4, &songs, song_covers)

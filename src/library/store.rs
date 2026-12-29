@@ -4,14 +4,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui_kit::{Context, EventEmitter, Task, prelude::*};
+use gpui_kit::{App, Context, EventEmitter, Task, prelude::*};
 
 use super::{
-    Open,
+    Deleted, Open,
     like_effect::{LONGEST, LikeEffect},
     likes::Likes,
+    notice::{refuse, say_with_undo},
 };
-use crate::spotify::{self, Collection, Error, Found, Kind, Lyrics, Releases, Song};
+use crate::{
+    local::{self, Local, Version},
+    spotify::{self, Collection, Error, Found, Kind, Lyrics, Releases, Song},
+};
 
 /// How long to say that a like was not saved.
 const REFUSAL_SHOWN: Duration = Duration::from_secs(5);
@@ -190,7 +194,34 @@ impl Library {
 
     /// Likes a song or takes that back. It shows at once, and is undone if Spotify refuses.
     pub fn set_liked(&mut self, uri: &str, liked: bool, cx: &mut Context<Self>) {
+        let was_liked = self.is_liked(uri);
+        self.change_like(uri, liked, cx);
+        if was_liked == Some(true) && self.is_liked(uri) == Some(false) {
+            let (this, uri) = (cx.entity(), uri.to_owned());
+            say_with_undo("Removed from your liked songs", cx, move |cx| {
+                this.update(cx, |this, cx| this.change_like(&uri, true, cx));
+            });
+        }
+    }
+
+    /// Takes a like back without a message about it.
+    pub(super) fn unlike_quietly(&mut self, uri: &str, cx: &mut Context<Self>) {
+        self.change_like(uri, false, cx);
+    }
+
+    fn change_like(&mut self, uri: &str, liked: bool, cx: &mut Context<Self>) {
         self.refused = None;
+        if local::is_chosen(cx) {
+            if self.is_liked(uri) != Some(!liked) {
+                return;
+            }
+            if let Err(error) = local::change(cx, |local| local.like(uri, liked)) {
+                return refuse("Couldn't save that", &error, cx);
+            }
+            self.start_effect(uri, liked, cx);
+            self.likes.show(uri, liked);
+            return self.show_likes(cx);
+        }
         self.start_effect(uri, liked, cx);
         if self.likes.change(uri, liked) {
             self.save_like(uri.to_owned(), liked, cx);
@@ -207,10 +238,13 @@ impl Library {
                 None => Err(signed_out()),
             };
             let _ = this.update(cx, |this, cx| match saved {
-                Ok(()) => match this.likes.saved(&song, liked) {
-                    Some(liked) => this.save_like(song, liked, cx),
-                    None => drop(this.saving.remove(&song)),
-                },
+                Ok(()) => {
+                    this.told(cx, |local| local.forget_like(&song));
+                    match this.likes.saved(&song, liked) {
+                        Some(liked) => this.save_like(song, liked, cx),
+                        None => drop(this.saving.remove(&song)),
+                    }
+                }
                 Err(error) => {
                     log::error!("Could not save a like: {error}");
                     this.saving.remove(&song);
@@ -271,10 +305,11 @@ impl Library {
         let artists = source.artists();
         self.tasks = [
             cx.spawn(async move |this, cx| {
-                let mut loaded = playlists.await;
-                let bare = loaded.iter().flatten().filter(|playlist| is_bare(playlist));
-                let bare: Vec<_> = bare.cloned().collect();
-                let _ = this.update(cx, |this, cx| {
+                let loaded = playlists.await;
+                let bare = this.update(cx, |this, cx| {
+                    let mut loaded = loaded.map(|playlists| local::get(cx).playlists(playlists));
+                    let bare = loaded.iter().flatten().filter(|playlist| is_bare(playlist));
+                    let bare: Vec<_> = bare.cloned().collect();
                     if let Ok(playlists) = &mut loaded {
                         keep_covers(playlists, this.playlists.collections());
                     }
@@ -283,10 +318,13 @@ impl Library {
                         loaded.map(|playlists| liked.into_iter().chain(playlists).collect()),
                     );
                     cx.notify();
+                    bare.into_iter()
+                        .map(|playlist| (local::get(cx).version(&playlist.uri), playlist))
+                        .collect::<Vec<_>>()
                 });
                 // One after the other, because each takes a few requests.
-                for playlist in bare {
-                    match artwork.clone().with_cover(playlist).await {
+                for (version, playlist) in bare.into_iter().flatten() {
+                    match with_cover(artwork.clone(), playlist, version).await {
                         Ok(playlist) => {
                             let _ = this.update(cx, |this, cx| this.set_cover(playlist, cx));
                         }
@@ -297,8 +335,11 @@ impl Library {
             cx.spawn(async move |this, cx| {
                 let loaded = saved.await;
                 let _ = this.update(cx, |this, cx| {
+                    if let Ok(saved) = &loaded {
+                        this.told(cx, |local| local.told_likes(&saved.songs));
+                    }
                     this.albums.settle(loaded.map(|saved| {
-                        this.likes.loaded(saved.songs);
+                        this.likes.loaded(local::get(cx).liked(saved.songs));
                         saved.albums
                     }));
                     this.show_likes(cx);
@@ -349,10 +390,48 @@ impl Library {
         self.changed.remove(&collection.uri);
         let source = self.source.clone();
         let collection = collection.clone();
+        let version = local::get(cx).version(&collection.uri);
         cx.background_spawn(async move {
             let source = source.ok_or_else(signed_out)?;
-            Ok(source.songs_in(collection).await?.into())
+            Ok(songs_as_left(source, collection, version).await?.into())
         })
+    }
+
+    /// Whether these are other songs than the ones Spotify has in this collection, and would play.
+    pub fn has_other_songs(&self, collection: &Collection, cx: &App) -> bool {
+        let local = local::get(cx);
+        match collection.kind {
+            Kind::LikedSongs => local.has_likes(),
+            _ => local.has_other_songs(&collection.uri),
+        }
+    }
+
+    /// The liked songs, if they are not the same as on Spotify.
+    pub fn other_liked_songs(&self, cx: &App) -> Option<Arc<[String]>> {
+        let differ = local::get(cx).has_likes();
+        self.liked_songs().filter(|_| differ).cloned()
+    }
+
+    /// Forgets every change that is not on Spotify.
+    pub fn forget_local(&mut self, cx: &mut Context<Self>) -> Result<(), Error> {
+        let versions: Vec<Arc<str>> = local::get(cx).own_versions().map(Arc::from).collect();
+        local::change(cx, |local| *local = Local::default())?;
+        for uri in versions {
+            // Its page would still show what it was.
+            cx.emit(Deleted(uri));
+        }
+        self.changed.clear();
+        self.made_covers.clear();
+        self.playlists = Shelf::Loading;
+        self.load(cx);
+        Ok(())
+    }
+
+    /// Changes here are over once Spotify knows better.
+    pub(super) fn told(&self, cx: &mut Context<Self>, change: impl FnOnce(&mut Local)) {
+        if let Err(error) = local::change(cx, change) {
+            log::error!("Could not save a change: {error}");
+        }
     }
 
     /// An album or artist in full, of which only the name and URI are known.
@@ -385,6 +464,12 @@ impl Library {
         cx.background_spawn(async move { source.ok_or_else(signed_out)?.songs(uris).await })
     }
 
+    /// The small cover of the song with this URI, as an encoded image.
+    pub fn cover(&self, uri: String, cx: &mut Context<Self>) -> Task<Option<Vec<u8>>> {
+        let source = self.source.clone();
+        cx.background_spawn(async move { source?.cover(uri).await })
+    }
+
     /// The lyrics of the song with this URI, if anyone has them.
     pub fn lyrics(
         &self,
@@ -414,6 +499,30 @@ impl Library {
         let source = self.source.clone();
         cx.background_spawn(async move { source.ok_or_else(signed_out)?.search(text).await })
     }
+}
+
+/// The songs in a collection, with the changes that Spotify does not know about.
+async fn songs_as_left(
+    source: spotify::Library,
+    collection: Collection,
+    version: Version,
+) -> Result<Vec<String>, Error> {
+    let songs = if version.is_made() {
+        Vec::new()
+    } else {
+        source.songs_in(collection).await?
+    };
+    Ok(version.of(songs))
+}
+
+/// Makes a cover for a playlist from its songs.
+pub(super) async fn with_cover(
+    source: spotify::Library,
+    playlist: Collection,
+    version: Version,
+) -> Result<Collection, Error> {
+    let songs = songs_as_left(source.clone(), playlist.clone(), version).await?;
+    source.with_cover(playlist, songs).await
 }
 
 /// Whether this is a playlist that needs a cover made for it.

@@ -36,6 +36,8 @@ pub struct Settings {
     /// Turns every animation off. Otherwise the system decides.
     pub reduce_motion: bool,
     pub start_page: StartPage,
+    /// Whether likes, playlists and the profile are changed on Spotify, or only here.
+    pub save_to_spotify: bool,
     /// Where the audio comes from. Left out, that depends on the account.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub music_from: Option<MusicSource>,
@@ -77,6 +79,7 @@ impl Default for Settings {
             lyrics_style: LyricsStyle::Default,
             reduce_motion: false,
             start_page: StartPage::Home,
+            save_to_spotify: true,
             music_from: None,
             sound_quality: SoundQuality::High,
             even_volume: false,

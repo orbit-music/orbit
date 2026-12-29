@@ -7,7 +7,7 @@ use gpui_kit::{
     http_client::{AsyncBody, HttpClient, Request, Response, Url, http::HeaderValue},
 };
 
-use crate::spotify;
+use crate::{local, spotify};
 
 pub struct ImageClient;
 
@@ -25,7 +25,10 @@ impl HttpClient for ImageClient {
     fn send(&self, request: Request<AsyncBody>) -> Answer {
         let url = request.uri().to_string();
         Box::pin(async move {
-            let bytes = spotify::fetch_image(url).await?;
+            let bytes = match local::image(&url) {
+                Some(bytes) => bytes?,
+                None => spotify::fetch_image(url).await?,
+            };
             Ok(Response::new(bytes.into()))
         })
     }

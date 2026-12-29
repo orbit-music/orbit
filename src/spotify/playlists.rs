@@ -118,21 +118,66 @@ impl Library {
             let mut contents = self.contents(&playlist).await?;
             let found = contents.place_of(&song, before);
             if let Some(ix) = found {
-                let remove = Op {
-                    kind: Some(EnumOrUnknown::new(Change::REM)),
-                    rem: MessageField::some(Rem {
-                        from_index: Some(ix as i32),
-                        length: Some(1),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                };
                 // The place is only right in this version of the playlist.
-                let changes = changes(contents.0.revision.clone(), remove);
+                let changes = changes(contents.0.revision.clone(), remove(ix, 1));
                 self.change_playlist(&playlist, &changes).await?;
                 contents.0.contents.mut_or_insert_default().items.remove(ix);
             }
             // Otherwise it was removed elsewhere already.
+            Ok(contents.songs())
+        })
+        .await
+    }
+
+    /// Takes the last of each of these songs out. Returns the songs that are left.
+    pub async fn take_from_playlist(
+        self,
+        playlist: Arc<str>,
+        songs: Vec<String>,
+    ) -> Result<Vec<String>, Error> {
+        runtime::spawn(async move {
+            let _changing = CHANGING.lock().await;
+            let mut contents = self.contents(&playlist).await?;
+            let places = contents.last_places(&songs);
+            if !places.is_empty() {
+                let removed = runs(&places)
+                    .into_iter()
+                    .map(|(ix, count)| remove(ix, count));
+                let changes = changes_to(contents.0.revision.clone(), removed.collect());
+                self.change_playlist(&playlist, &changes).await?;
+                let items = &mut contents.0.contents.mut_or_insert_default().items;
+                for ix in places {
+                    items.remove(ix);
+                }
+            }
+            Ok(contents.songs())
+        })
+        .await
+    }
+
+    /// Puts a song behind the one that comes after this many of the same, or at the beginning.
+    /// Returns all the songs.
+    pub async fn put_in_playlist(
+        self,
+        playlist: Arc<str>,
+        song: String,
+        behind: Option<(String, usize)>,
+    ) -> Result<Vec<String>, Error> {
+        runtime::spawn(async move {
+            let _changing = CHANGING.lock().await;
+            let mut contents = self.contents(&playlist).await?;
+            let ix = match behind {
+                Some((other, before)) => contents
+                    .place_of(&other, before)
+                    .map_or(contents.0.contents.items.len(), |ix| ix + 1),
+                None => 0,
+            };
+            let song = [song];
+            let changes = changes(contents.0.revision.clone(), add(&song, End::At(ix)));
+            self.change_playlist(&playlist, &changes).await?;
+            let put = items(&song, None);
+            let list = &mut contents.0.contents.mut_or_insert_default().items;
+            list.splice(ix..ix, put);
             Ok(contents.songs())
         })
         .await
@@ -290,11 +335,22 @@ impl Contents {
         let mut same = items.filter(|(_, item)| item.uri() == song);
         same.nth(before).map(|(ix, _)| ix)
     }
+
+    /// Where these songs are, the last place first.
+    fn last_places(&self, songs: &[String]) -> Vec<usize> {
+        let mut wanted: HashSet<_> = songs.iter().map(String::as_str).collect();
+        let items = self.0.contents.items.iter().enumerate().rev();
+        items
+            .filter(|(_, item)| wanted.remove(item.uri()))
+            .map(|(ix, _)| ix)
+            .collect()
+    }
 }
 
 enum End {
     First,
     Last,
+    At(usize),
 }
 
 fn id_of(playlist: &str) -> &str {
@@ -311,12 +367,41 @@ fn add(uris: &[String], end: End) -> Op {
     match end {
         End::First => add.set_add_first(true),
         End::Last => add.set_add_last(true),
+        End::At(ix) => add.set_from_index(ix as i32),
     }
     Op {
         kind: Some(EnumOrUnknown::new(Change::ADD)),
         add: MessageField::some(add),
         ..Default::default()
     }
+}
+
+fn remove(ix: usize, count: usize) -> Op {
+    Op {
+        kind: Some(EnumOrUnknown::new(Change::REM)),
+        rem: MessageField::some(Rem {
+            from_index: Some(ix as i32),
+            length: Some(count as i32),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+/// Puts places next to each other together: where each run begins and how long it is. The last
+/// comes first here too, so that removing it does not move the others.
+fn runs(places: &[usize]) -> Vec<(usize, usize)> {
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    for &ix in places {
+        match runs.last_mut() {
+            Some((start, count)) if ix + 1 == *start => {
+                *start = ix;
+                *count += 1;
+            }
+            _ => runs.push((ix, 1)),
+        }
+    }
+    runs
 }
 
 /// `added` is in milliseconds since 1970.
@@ -373,9 +458,14 @@ fn delta(ops: Vec<Op>) -> Delta {
 
 /// `revision` is the version that a place in the list refers to.
 fn changes(revision: Option<Vec<u8>>, op: Op) -> ListChanges {
+    changes_to(revision, vec![op])
+}
+
+/// The same for several changes, one after the other.
+fn changes_to(revision: Option<Vec<u8>>, ops: Vec<Op>) -> ListChanges {
     ListChanges {
         base_revision: revision,
-        deltas: vec![delta(vec![op])],
+        deltas: vec![delta(ops)],
         want_resulting_revisions: Some(false),
         want_sync_result: Some(false),
         ..Default::default()
@@ -409,6 +499,14 @@ mod tests {
         assert_eq!(contents.place_of("spotify:track:a", 0), Some(1));
         assert_eq!(contents.place_of("spotify:track:a", 1), Some(3));
         assert_eq!(contents.place_of("spotify:track:a", 2), None);
+        let songs = owned(&["spotify:track:a", "spotify:track:b", "spotify:track:x"]);
+        assert_eq!(contents.last_places(&songs), [3, 2]);
+    }
+
+    #[test]
+    fn songs_next_to_each_other_are_removed_together() {
+        assert_eq!(runs(&[9, 8, 7, 4, 2, 1]), [(7, 3), (4, 1), (1, 2)]);
+        assert_eq!(runs(&[]), []);
     }
 
     #[test]
@@ -416,7 +514,7 @@ mod tests {
         // Whatever Spotify requires is there, or this would fail.
         let add = add(&owned(&["spotify:track:a"]), End::Last);
         assert!(add.add.add_last() && !add.add.add_first());
-        for op in [add, rename("Name")] {
+        for op in [add, rename("Name"), remove(3, 2)] {
             let bytes = changes(Some(vec![1]), op).write_to_bytes().unwrap();
             let read = ListChanges::parse_from_bytes(&bytes).unwrap();
             assert_eq!(read.base_revision(), [1]);

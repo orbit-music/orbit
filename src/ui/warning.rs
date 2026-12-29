@@ -10,14 +10,16 @@ const WIDTH: Pixels = px(380.);
 /// Farther than any window reaches.
 const EVERYWHERE: Pixels = px(8000.);
 
-/// Asks before doing something that cannot easily be undone.
+/// Asks before doing something that matters or cannot easily be undone.
 pub struct Warning {
     /// The question.
     pub title: SharedString,
     /// What will happen.
     pub detail: SharedString,
-    /// The label of the red button, which names what it does.
+    /// The label of the button that goes on, which names what it does.
     pub action: &'static str,
+    /// Whether something is lost, which makes that button red.
+    pub harmful: bool,
 }
 
 impl Warning {
@@ -52,7 +54,11 @@ impl Warning {
                 .cancel_text("Cancel")
                 .cancel_variant(ButtonVariant::Secondary)
                 .ok_text(self.action)
-                .ok_variant(ButtonVariant::Danger)
+                .ok_variant(if self.harmful {
+                    ButtonVariant::Danger
+                } else {
+                    ButtonVariant::Primary
+                })
                 .on_ok(move |_, window, cx| {
                     window.close_dialog(cx);
                     on_confirm(window, cx);

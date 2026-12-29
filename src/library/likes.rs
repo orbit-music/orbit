@@ -54,6 +54,14 @@ impl Likes {
         true
     }
 
+    /// Shows a like without telling Spotify.
+    pub fn show(&mut self, uri: &str, liked: bool) {
+        self.changes.retain(|change| change.uri != uri);
+        if self.contains(uri) == Some(!liked) {
+            self.place(uri, liked.then_some(0));
+        }
+    }
+
     /// Spotify knows whether the song is liked now. Returns what to tell it next, if the person
     /// changed their mind in the meantime.
     pub fn saved(&mut self, uri: &str, liked: bool) -> Option<bool> {

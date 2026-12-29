@@ -377,7 +377,8 @@ impl HomePage {
                 .child(song_names(song, &self.library, cx))
                 .child(song_like(&self.library, uri, cx))
                 .child(song_length(song, menu.clone(), cx));
-            menu.on_row(("swipe-latest", ix), row).into_any_element()
+            menu.on_row(("swipe-latest", ix), row, cx)
+                .into_any_element()
         });
         let rows = two_columns(rows);
         let see_all = cx.listener(|this, _: &ClickEvent, _, cx| {

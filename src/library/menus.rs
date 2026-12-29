@@ -1,25 +1,27 @@
 //! What can be done with a song or a whole playlist, album or artist.
 
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 
 use gpui_kit::{
     App, Context, ElementId, Entity, SharedString, Window,
     base::Button as Pressable,
+    black,
     component::{
-        Icon,
+        ActiveTheme, Icon,
         menu::{ContextMenu, ContextMenuExt, PopupMenu, PopupMenuItem},
     },
     prelude::*,
-    px,
+    px, rgb, white,
 };
 
 use super::{
     Library, Open,
-    edits::say,
+    notice::{say, say_with_undo},
     playlist_dialog::{self, Subject},
-    swipe::{Swipeable, swipeable},
+    swipe::{Swipe, Swipeable, swipeable},
 };
 use crate::{
+    local,
     player::Playback,
     spotify::{Collection, Credit, Kind, Song, Source},
     ui::{Glyph, Warning},
@@ -27,6 +29,8 @@ use crate::{
 
 /// More would take librespot too long, which adds one at a time.
 const MOST_QUEUED: usize = 500;
+/// The same as Spotify's, in every theme.
+const QUEUE_GREEN: u32 = 0x1ed760;
 
 /// Songs to add somewhere.
 #[derive(Clone)]
@@ -86,16 +90,35 @@ impl SongMenu {
         element.context_menu(move |view, window, cx| self.fill(view, window, cx))
     }
 
-    /// The same for a row of a list, which can also be swiped to add the song to the queue.
-    pub fn on_row(self, id: impl Into<ElementId>, row: Pressable) -> Swipeable {
+    /// The same for a row of a list, which can also be swiped: to the right to add the song to the
+    /// queue, and to the left to like it.
+    pub fn on_row(self, id: impl Into<ElementId>, row: Pressable, cx: &App) -> Swipeable {
         let (library, playback) = (self.library.clone(), self.playback.clone());
         let uri = self.uri.clone();
-        swipeable(id, self.on(row), move |cx| {
-            let can_play = playback.read(cx).is_connected();
-            if can_play {
-                enqueue(vec![uri.clone()], false, &library, &playback, cx);
+        let queue = Swipe {
+            glyph: Glyph::ListEnd,
+            color: rgb(QUEUE_GREEN).into(),
+            on_color: black(),
+            act: Rc::new(move |cx| {
+                if playback.read(cx).is_connected() {
+                    enqueue(vec![uri.clone()], false, &library, &playback, cx);
+                }
+            }),
+        };
+        let like = self.library.read(cx).is_liked(&self.uri).map(|liked| {
+            let (library, uri) = (self.library.clone(), self.uri.clone());
+            Swipe {
+                glyph: if liked {
+                    Glyph::Heart
+                } else {
+                    Glyph::HeartFilled
+                },
+                color: cx.theme().danger,
+                on_color: white(),
+                act: Rc::new(move |cx| like(&uri, !liked, &library, cx)),
             }
-        })
+        });
+        swipeable(id, self.on(row), queue, like)
     }
 
     pub fn fill(
@@ -126,7 +149,7 @@ impl SongMenu {
         };
         let (library, uri) = (self.library.clone(), self.uri.clone());
         menu.item(item(label, glyph).on_click(move |_, _, cx| {
-            library.update(cx, |library, cx| library.set_liked(&uri, !liked, cx));
+            like(&uri, !liked, &library, cx);
         }))
     }
 
@@ -142,13 +165,10 @@ impl SongMenu {
                 }))
             }
             Some(Place::Queue(ix)) => {
-                let playback = self.playback.clone();
+                let (library, playback) = (self.library.clone(), self.playback.clone());
                 let remove = item("Remove from the queue", Glyph::Close);
                 menu.item(remove.on_click(move |_, _, cx| {
-                    playback.update(cx, |playback, cx| {
-                        playback.unqueue(ix);
-                        cx.notify();
-                    });
+                    unqueue(ix, &library, &playback, cx);
                 }))
             }
             _ => menu,
@@ -220,11 +240,23 @@ impl CollectionMenu {
         cx: &mut Context<PopupMenu>,
     ) -> PopupMenu {
         let source = Source::Collection(self.collection.uri.clone());
+        let (library, collection) = (self.library.clone(), self.collection.clone());
         let batch = Batch::Collection(self.collection.clone());
         let playback = self.playback.clone();
         let play = item("Play", Glyph::Play)
             .disabled(!playback.read(cx).is_connected())
             .on_click(move |_, _, cx| {
+                let playback = playback.clone();
+                if library.read(cx).has_other_songs(&collection, cx) {
+                    let batch = Batch::Collection(collection.clone());
+                    batch.gather(&library, cx, move |songs, cx| {
+                        playback.update(cx, |playback, cx| {
+                            playback.play_all(songs.into());
+                            cx.notify();
+                        });
+                    });
+                    return;
+                }
                 playback.update(cx, |playback, cx| {
                     playback.play(source.clone());
                     cx.notify();
@@ -255,10 +287,18 @@ impl CollectionMenu {
             .danger()
             .on_click(move |_, window, cx| {
                 let (library, playlist) = (library.clone(), playlist.clone());
+                let detail = if local::get(cx).is_made(&playlist.uri) {
+                    "It is only on this computer, so it is gone for good."
+                } else if local::is_chosen(cx) {
+                    "It disappears from Orbit, but stays on Spotify."
+                } else {
+                    "It disappears from your library on all your devices."
+                };
                 Warning {
                     title: format!("Delete “{}”?", playlist.name).into(),
-                    detail: "It disappears from your library on all your devices.".into(),
+                    detail: detail.into(),
                     action: "Delete",
+                    harmful: true,
                 }
                 .open(window, cx, move |_, cx| {
                     library.update(cx, |library, cx| library.remove_playlist(&playlist, cx));
@@ -341,6 +381,7 @@ fn enqueue(
 ) {
     songs.truncate(MOST_QUEUED);
     let count = songs.len();
+    let added = songs.clone();
     let plays_now = playback.update(cx, |playback, cx| {
         let plays_now = playback.track().is_none();
         playback.enqueue(songs, right_after);
@@ -348,7 +389,9 @@ fn enqueue(
         plays_now
     });
     let text = match (count, right_after) {
-        (0, _) => "There are no songs in it".to_owned(),
+        (0, _) => {
+            return library.update(cx, |_, cx| say("There are no songs in it", cx));
+        }
         // That can be seen and heard.
         _ if plays_now => return,
         (1, true) => "Plays next".to_owned(),
@@ -356,7 +399,70 @@ fn enqueue(
         (_, true) => format!("{count} songs play next"),
         (_, false) => format!("Added {count} songs to the queue"),
     };
-    library.update(cx, |_, cx| say(text, cx));
+    let playback = playback.clone();
+    library.update(cx, |_, cx| {
+        say_with_undo(text, cx, move |cx| {
+            playback.update(cx, |playback, cx| {
+                playback.take_back(&added, right_after);
+                cx.notify();
+            });
+        });
+    });
+}
+
+/// Takes a song out of the queue.
+pub fn unqueue(ix: usize, library: &Entity<Library>, playback: &Entity<Playback>, cx: &mut App) {
+    let song = playback.update(cx, |playback, cx| {
+        cx.notify();
+        playback.unqueue(ix)
+    });
+    let song = song.into_iter().collect();
+    offer_to_requeue("Removed from the queue", song, ix, library, playback, cx);
+}
+
+/// Takes every song out of the queue.
+pub fn clear_queue(library: &Entity<Library>, playback: &Entity<Playback>, cx: &mut App) {
+    let songs = playback.update(cx, |playback, cx| {
+        cx.notify();
+        playback.clear_queue()
+    });
+    offer_to_requeue("Cleared the queue", songs, 0, library, playback, cx);
+}
+
+fn offer_to_requeue(
+    text: &'static str,
+    songs: Vec<String>,
+    ix: usize,
+    library: &Entity<Library>,
+    playback: &Entity<Playback>,
+    cx: &mut App,
+) {
+    if songs.is_empty() {
+        return;
+    }
+    let playback = playback.clone();
+    library.update(cx, |_, cx| {
+        say_with_undo(text, cx, move |cx| {
+            playback.update(cx, |playback, cx| {
+                playback.requeue(songs, ix);
+                cx.notify();
+            });
+        });
+    });
+}
+
+/// Likes a song or takes that back, where no heart shows that it worked.
+fn like(uri: &str, liked: bool, library: &Entity<Library>, cx: &mut App) {
+    library.update(cx, |library, cx| {
+        library.set_liked(uri, liked, cx);
+        // Taking it back always says so.
+        if liked && library.is_liked(uri) == Some(true) {
+            let (this, uri) = (cx.entity(), uri.to_owned());
+            say_with_undo("Added to your liked songs", cx, move |cx| {
+                this.update(cx, |library, cx| library.unlike_quietly(&uri, cx));
+            });
+        }
+    });
 }
 
 fn playlist_submenu(

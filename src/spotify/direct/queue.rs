@@ -137,6 +137,18 @@ impl Queue {
         }
     }
 
+    /// Lets these songs come next in this order, as far as they are still to come.
+    pub fn arrange(&mut self, next: &[String]) {
+        let mut to = self.at + 1;
+        for uri in next {
+            let mut rest = to..self.order.len();
+            if let Some(from) = rest.find(|&ix| self.uris[self.order[ix]] == *uri) {
+                self.order.swap(to, from);
+                to += 1;
+            }
+        }
+    }
+
     fn after(&self) -> Option<usize> {
         if self.at + 1 < self.order.len() {
             Some(self.at + 1)
@@ -193,6 +205,15 @@ mod tests {
         queue.set_shuffled(false);
         assert_eq!(queue.current(), Some("7"));
         assert_eq!(queue.upcoming(2).collect::<Vec<_>>(), ["8", "9"]);
+    }
+
+    #[test]
+    fn shuffled_songs_can_keep_their_order() {
+        let mut queue = queue(Some(7), true, Repeat::Off);
+        let next = ["12", "x", "3", "19"].map(String::from);
+        queue.arrange(&next);
+        assert_eq!(queue.upcoming(3).collect::<Vec<_>>(), ["12", "3", "19"]);
+        assert_eq!(rest(queue).len(), 20);
     }
 
     #[test]

@@ -346,7 +346,7 @@ impl SearchPage {
                     })
                     .child(song_like(&self.library, uri, cx))
                     .child(song_length(song, menu.clone(), cx));
-                menu.on_row(("swipe-found", ix), row).into_any_element()
+                menu.on_row(("swipe-found", ix), row, cx).into_any_element()
             })
             .collect()
     }

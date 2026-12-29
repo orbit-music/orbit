@@ -10,7 +10,8 @@ use std::{
 use gpui_kit::{App, AsyncApp, Context, Entity, Image, SharedString, Task, WeakEntity};
 
 use crate::{
-    library::Library,
+    library::{Library, say},
+    local::{self, Local, Picture},
     player::Playback,
     spotify::{
         self, Connection, Error, Events, Login, MusicSource, Obstacle, Player, ProfileEditor,
@@ -34,6 +35,8 @@ pub struct Account {
     chosen_source: Option<MusicSource>,
     /// A change of the source under way.
     switch: Task<()>,
+    /// Changes from here are on their way to Spotify.
+    sending: Option<Task<()>>,
 }
 
 pub enum Status {
@@ -61,6 +64,8 @@ pub struct User {
     source: MusicSource,
     youtube: YouTubePlayers,
     editor: ProfileEditor,
+    /// The name and picture on Spotify, if others are shown here.
+    on_spotify: (SharedString, Option<Arc<Image>>),
 }
 
 impl User {
@@ -85,6 +90,7 @@ impl Account {
             task: Task::ready(()),
             chosen_source,
             switch: Task::ready(()),
+            sending: None,
         };
         this.restore(cx);
         this
@@ -155,6 +161,21 @@ impl Account {
             Ok((player, events)) => playback.connect(player, events, cx),
             Err(obstacle) => playback.obstruct(obstacle, cx),
         });
+        // The player only says what is on the cover of a song once that plays.
+        if let Some(uri) = self.playback.read(cx).missing_cover() {
+            let cover = self
+                .library
+                .update(cx, |library, cx| library.cover(uri.to_string(), cx));
+            cx.spawn(async move |this, cx| {
+                if let Some(image) = cover.await {
+                    let _ = this.update(cx, |this, cx| {
+                        this.playback
+                            .update(cx, |playback, cx| playback.show_cover(&uri, image, cx));
+                    });
+                }
+            })
+            .detach();
+        }
     }
 
     /// Connects with the saved login.
@@ -216,15 +237,39 @@ impl Account {
     }
 
     /// Changes the name on the person's Spotify profile. What they sign in with stays the same.
-    pub fn set_name(&self, name: SharedString, cx: &mut Context<Self>) -> Task<Result<(), Error>> {
+    pub fn set_name(
+        &mut self,
+        name: SharedString,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), Error>> {
         let Status::SignedIn(user) = &self.status else {
             return Task::ready(Err(Error::Unavailable("nobody is signed in".into())));
         };
+        if local::is_chosen(cx) {
+            let saved = local::change(cx, |local| local.name = Some(name.to_string()));
+            if saved.is_ok()
+                && let Status::SignedIn(user) = &mut self.status
+            {
+                user.name = name;
+                cx.notify();
+            }
+            return Task::ready(saved);
+        }
         let editor = user.editor.clone();
+        Self::tell_name(editor, name, cx)
+    }
+
+    fn tell_name(
+        editor: ProfileEditor,
+        name: SharedString,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), Error>> {
         cx.spawn(async move |this, cx| {
             editor.set_name(name.to_string()).await?;
             let _ = this.update(cx, |this, cx| {
+                told(cx, |local| local.name = None);
                 if let Status::SignedIn(user) = &mut this.status {
+                    user.on_spotify.0 = name.clone();
                     user.name = name;
                     cx.notify();
                 }
@@ -235,14 +280,36 @@ impl Account {
 
     /// Changes the picture on the person's Spotify profile, or removes it.
     pub fn set_picture(
-        &self,
+        &mut self,
         picture: Option<Arc<Image>>,
         cx: &mut Context<Self>,
     ) -> Task<Result<(), Error>> {
         let Status::SignedIn(user) = &self.status else {
             return Task::ready(Err(Error::Unavailable("nobody is signed in".into())));
         };
+        if local::is_chosen(cx) {
+            let kept = match &picture {
+                Some(image) => local::save_image(&image.bytes).map(Picture::Chosen),
+                None => Ok(Picture::None),
+            };
+            let saved = kept.and_then(|kept| local::change(cx, |local| local.picture = Some(kept)));
+            if saved.is_ok()
+                && let Status::SignedIn(user) = &mut self.status
+            {
+                user.picture = picture;
+                cx.notify();
+            }
+            return Task::ready(saved);
+        }
         let editor = user.editor.clone();
+        Self::tell_picture(editor, picture, cx)
+    }
+
+    fn tell_picture(
+        editor: ProfileEditor,
+        picture: Option<Arc<Image>>,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<(), Error>> {
         cx.spawn(async move |this, cx| {
             match &picture {
                 Some(image) => {
@@ -254,7 +321,9 @@ impl Account {
                 None => editor.remove_picture().await?,
             }
             let _ = this.update(cx, |this, cx| {
+                told(cx, |local| local.picture = None);
                 if let Status::SignedIn(user) = &mut this.status {
+                    user.on_spotify.1.clone_from(&picture);
                     user.picture = picture;
                     cx.notify();
                 }
@@ -263,9 +332,74 @@ impl Account {
         })
     }
 
+    pub fn is_sending(&self) -> bool {
+        self.sending.is_some()
+    }
+
+    /// Sends every change that is only here to Spotify. What does not work stays here.
+    pub fn send_local(&mut self, cx: &mut Context<Self>) {
+        let Status::SignedIn(user) = &self.status else {
+            return;
+        };
+        if self.is_sending() {
+            return;
+        }
+        let editor = user.editor.clone();
+        let library = self.library.update(cx, Library::send_local);
+        self.sending = Some(cx.spawn(async move |this, cx| {
+            library.await;
+            let told = this.update(cx, |_, cx| {
+                let local = local::get(cx);
+                let name = local.name.clone();
+                let shown = match &local.picture {
+                    Some(Picture::Chosen(address)) => {
+                        let image = local::read_image(address).ok().and_then(picture);
+                        image.map(Some)
+                    }
+                    Some(Picture::None) => Some(None),
+                    None => None,
+                };
+                let name = name.map(|name| Self::tell_name(editor.clone(), name.into(), cx));
+                let shown = shown.map(|shown| Self::tell_picture(editor, shown, cx));
+                [name, shown]
+            });
+            for told in told.into_iter().flatten().flatten() {
+                if let Err(error) = told.await {
+                    log::error!("Could not change the Spotify profile: {error}");
+                }
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.sending = None;
+                let text = match local::get(cx).count() {
+                    0 => "Everything is on Spotify now".to_owned(),
+                    1 => "Couldn't send one change. Try again.".to_owned(),
+                    count => format!("Couldn't send {count} changes. Try again."),
+                };
+                this.library.update(cx, |_, cx| say(text, cx));
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Goes back to what is on Spotify, and forgets every change that is only here.
+    pub fn forget_local(&mut self, cx: &mut Context<Self>) {
+        let forgotten = self.library.update(cx, Library::forget_local);
+        if let Err(error) = forgotten {
+            log::error!("Could not forget the changes on this computer: {error}");
+            return;
+        }
+        if let Status::SignedIn(user) = &mut self.status {
+            (user.name, user.picture) = user.on_spotify.clone();
+        }
+        cx.notify();
+    }
+
     /// Forgets the login. Also cancels a sign-in under way.
     pub fn sign_out(&mut self, cx: &mut Context<Self>) {
         self.forget(None, cx);
+        self.playback
+            .update(cx, |playback, _| playback.forget_left_off());
     }
 
     fn fail(&mut self, error: Error, cx: &mut Context<Self>) {
@@ -300,6 +434,7 @@ impl Account {
     fn set_status(&mut self, status: Status, cx: &mut Context<Self>) {
         if !matches!(status, Status::SignedIn(_)) {
             self.switch = Task::ready(());
+            self.sending = None;
             self.playback.update(cx, Playback::disconnect);
         }
         let connecting = matches!(status, Status::Loading | Status::Connecting);
@@ -309,6 +444,30 @@ impl Account {
             .update(cx, |playback, cx| playback.set_connecting(connecting, cx));
         self.status = status;
         cx.notify();
+    }
+}
+
+/// The name and picture to show instead of these, if the person chose others only for here.
+fn as_left(
+    (name, shown): (SharedString, Option<Arc<Image>>),
+    local: &Local,
+) -> (SharedString, Option<Arc<Image>>) {
+    let name = local.name.clone().map_or(name, SharedString::from);
+    let shown = match &local.picture {
+        Some(Picture::Chosen(address)) => {
+            let image = local::image(address).and_then(Result::ok);
+            image.and_then(picture).or(shown)
+        }
+        Some(Picture::None) => None,
+        None => shown,
+    };
+    (name, shown)
+}
+
+/// Changes here are over once Spotify knows better.
+fn told(cx: &mut App, change: impl FnOnce(&mut Local)) {
+    if let Err(error) = local::change(cx, change) {
+        log::error!("Could not save a change: {error}");
     }
 }
 
@@ -354,9 +513,18 @@ async fn connect(this: WeakEntity<Account>, login: Login, cx: &mut AsyncApp) {
             // It may have changed while connecting.
             player.set_sound(this.playback.read(cx).sound());
         }
+        local::open(library.username(), cx);
+        this.playback
+            .update(cx, |playback, _| playback.recall(library.username()));
+        let on_spotify = (
+            SharedString::from(profile.name),
+            profile.picture.and_then(picture),
+        );
+        let (name, shown) = as_left(on_spotify.clone(), local::get(cx));
         let user = User {
-            name: profile.name.into(),
-            picture: profile.picture.and_then(picture),
+            name,
+            picture: shown,
+            on_spotify,
             premium,
             source,
             youtube,

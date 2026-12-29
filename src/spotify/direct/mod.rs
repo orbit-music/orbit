@@ -24,9 +24,9 @@ use self::{
     speaker::{Report, Speaker},
 };
 use super::{
-    Error, Event, Events, Library, Obstacle, PlayOptions, Repeat, Source, Spot,
+    Error, Event, Events, Library, Obstacle, PlayOptions, Repeat, Resume, Source, Spot,
     meter::Meter,
-    player::{send_cover, to_volume, track},
+    player::{milliseconds, seconds, send_cover, to_volume, track},
 };
 use crate::youtube::{self, Wanted};
 
@@ -40,7 +40,7 @@ const AHEAD: usize = 3;
 const RESTRAINT: Duration = Duration::from_secs(10 * 60);
 
 enum Command {
-    Play(Source, PlayOptions),
+    Play(Source, PlayOptions, Resume),
     Toggle,
     Next,
     Previous,
@@ -77,6 +77,7 @@ impl DirectPlayer {
             prepared: HashSet::new(),
             restrained_until: None,
             audio: None,
+            from: 0,
             paused: false,
             failures: 0,
         };
@@ -89,9 +90,9 @@ impl DirectPlayer {
         (player, receiver)
     }
 
-    pub fn play(&self, source: Source, options: PlayOptions) {
+    pub fn play(&self, source: Source, options: PlayOptions, resume: Resume) {
         self.set_volume(options.volume);
-        self.send(Command::Play(source, options));
+        self.send(Command::Play(source, options, resume));
     }
 
     pub fn toggle_play(&self) {
@@ -107,7 +108,7 @@ impl DirectPlayer {
     }
 
     pub fn seek(&self, seconds: f32) {
-        self.send(Command::Seek((seconds * 1000.) as u32));
+        self.send(Command::Seek(milliseconds(seconds)));
     }
 
     pub fn set_shuffled(&self, shuffled: bool) {
@@ -144,8 +145,9 @@ impl DirectPlayer {
 
 /// What was waited for.
 enum Arrival {
-    /// The songs of what was asked for, and which one to begin with.
-    Songs(Arc<[String]>, Option<usize>, PlayOptions),
+    /// The songs of what was asked for, which one to begin with, and which come next if they are
+    /// shuffled.
+    Songs(Arc<[String]>, Option<usize>, PlayOptions, Vec<String>),
     Audio(Arc<[u8]>),
 }
 
@@ -187,6 +189,8 @@ struct Director {
     restrained_until: Option<Instant>,
     /// The current song's, for playing it again.
     audio: Option<Arc<[u8]>>,
+    /// Where the current song begins once its audio is there, in milliseconds.
+    from: u32,
     paused: bool,
     failures: u32,
 }
@@ -220,12 +224,13 @@ impl Director {
 
     fn follow(&mut self, command: Command) {
         match command {
-            Command::Play(source, options) => {
+            Command::Play(source, options, resume) => {
                 self.speaker.stop();
                 // Skipping or a problem must not bring back what played before.
                 self.queue
                     .replace(Queue::new(Vec::new().into(), None, false, Repeat::Off));
                 self.audio = None;
+                self.from = milliseconds(resume.position);
                 self.paused = false;
                 self.failures = 0;
                 let library = self.library.clone();
@@ -238,15 +243,19 @@ impl Director {
                         }
                         Source::Collection(uri) => (library.songs_of(uri).await?.into(), None),
                     };
-                    Ok(Arrival::Songs(songs, first, options))
+                    Ok(Arrival::Songs(songs, first, options, resume.upcoming))
                 }));
             }
             Command::Toggle => {
                 self.paused = !self.paused;
                 match (&self.audio, self.paused) {
                     // Remembered for when the audio arrives.
-                    (None, true) => self.send(Event::Paused { position: 0. }),
-                    (None, false) => self.send(Event::Loading { position: 0. }),
+                    (None, true) => self.send(Event::Paused {
+                        position: seconds(self.from),
+                    }),
+                    (None, false) => self.send(Event::Loading {
+                        position: seconds(self.from),
+                    }),
                     (Some(_), true) => self.speaker.pause(),
                     (Some(_), false) => self.speaker.resume(),
                 }
@@ -263,11 +272,16 @@ impl Director {
                 } else {
                     self.failures = 0;
                     self.queue.go_back();
-                    self.load();
+                    self.load(0);
                 }
             }
             Command::Seek(position) if self.audio.is_some() => self.speaker.seek(position),
-            Command::Seek(_) => self.send(Event::Loading { position: 0. }),
+            Command::Seek(position) => {
+                self.from = position;
+                self.send(Event::Loading {
+                    position: seconds(position),
+                });
+            }
             Command::Shuffled(shuffled) => {
                 self.queue.set_shuffled(shuffled);
                 self.tell_what_is_next();
@@ -280,13 +294,16 @@ impl Director {
             }
             Command::Enqueue(uris) => {
                 self.queue.queued = uris.into();
-                self.tell_what_is_next();
-                self.look_ahead();
+                // Otherwise the songs are still on their way.
+                if self.queue.current().is_some() {
+                    self.tell_what_is_next();
+                    self.look_ahead();
+                }
             }
             Command::Jump(spot) => {
                 if self.queue.current().is_some() && self.queue.jump(spot) {
                     self.failures = 0;
-                    self.load();
+                    self.load(0);
                 }
             }
             Command::Prepare(uri) => {
@@ -308,13 +325,16 @@ impl Director {
 
     fn receive(&mut self, arrival: Result<Arrival, Problem>) {
         match arrival {
-            Ok(Arrival::Songs(songs, first, options)) => {
-                let songs = Queue::new(songs, first, options.shuffled, options.repeat);
+            Ok(Arrival::Songs(songs, first, options, upcoming)) => {
+                let mut songs = Queue::new(songs, first, options.shuffled, options.repeat);
+                if options.shuffled {
+                    songs.arrange(&upcoming);
+                }
                 self.queue.replace(songs);
-                self.load();
+                self.load(self.from);
             }
             Ok(Arrival::Audio(audio)) => {
-                self.speaker.play(audio.clone(), self.paused);
+                self.speaker.play(audio.clone(), self.from, self.paused);
                 self.audio = Some(audio);
                 self.look_ahead();
             }
@@ -335,7 +355,6 @@ impl Director {
     }
 
     fn hear(&mut self, report: Report) {
-        let seconds = |position: u32| position as f32 / 1000.;
         match report {
             Report::Playing(position) => {
                 self.failures = 0;
@@ -350,7 +369,7 @@ impl Director {
                 position: seconds(position),
             }),
             Report::Ended => match (&self.audio, self.queue.repeat) {
-                (Some(audio), Repeat::One) => self.speaker.play(audio.clone(), false),
+                (Some(audio), Repeat::One) => self.speaker.play(audio.clone(), 0, false),
                 _ => self.advance(),
             },
             Report::Failed(problem) => {
@@ -377,7 +396,7 @@ impl Director {
 
     fn advance(&mut self) {
         if self.queue.advance() {
-            self.load();
+            self.load(0);
         } else {
             self.stop();
         }
@@ -396,14 +415,15 @@ impl Director {
         self.send(Event::UpNext(self.queue.up_next()));
     }
 
-    /// Gets the current song and plays it once it is there.
-    fn load(&mut self) {
+    /// Gets the current song and plays it from there on once it arrives, in milliseconds.
+    fn load(&mut self, from: u32) {
         let Some(uri) = self.queue.current().map(str::to_owned) else {
             return self.stop();
         };
         self.tell_what_is_next();
         self.speaker.stop();
         self.audio = None;
+        self.from = from;
         self.paused = false;
         let under_way = self.take_fetch(&uri);
         let (session, events) = (self.session.clone(), self.events.clone());
@@ -413,7 +433,8 @@ impl Director {
             send_cover(&item, &events, &session);
             // Shown right away, since the audio takes some seconds.
             let _ = events.send(Event::Track(track(item)));
-            let _ = events.send(Event::Loading { position: 0. });
+            let position = seconds(from);
+            let _ = events.send(Event::Loading { position });
             let audio = match under_way {
                 Some(work) => work.await?,
                 None => youtube::audio(key(&uri), &wanted)

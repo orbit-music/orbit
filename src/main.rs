@@ -6,7 +6,8 @@
 //! Spotify and knows nothing of the interface, and [`youtube`] has the audio for Free accounts. [`lyrics`] is the
 //! screen for singing along, with words from Spotify, [`lrclib`] or [`amll`]. [`app`] starts everything and
 //! composes the window, [`theme`] colors it, [`ui`] holds the visual pieces more than one feature
-//! uses, and [`config`] keeps files.
+//! uses, [`config`] keeps files, and [`local`] what
+//! the person does not want to save on Spotify.
 
 // A finished app on Windows opens no console next to its window.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
@@ -17,6 +18,7 @@ mod app;
 mod config;
 mod home;
 mod library;
+mod local;
 mod lrclib;
 mod lyrics;
 mod onboarding;

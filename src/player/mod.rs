@@ -1,12 +1,14 @@
 //! Playback state and the bar that controls it.
 
 mod clock;
+mod left_off;
 mod playback;
 mod player_bar;
 mod queue_panel;
 mod seek_bar;
 mod spectrum;
 
+pub use left_off::Keeper;
 pub use playback::{Habits, Playback};
 pub use player_bar::PlayerBar;
 pub use queue_panel::{QueuePanel, WIDTH as QUEUE_WIDTH};

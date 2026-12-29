@@ -5,12 +5,13 @@ use std::{
 
 use gpui_kit::{Context, Image, SharedString, Task};
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
-use super::clock::Clock;
+use super::{clock::Clock, left_off::LeftOff};
 use crate::{
     spotify::{
-        self, Event, Events, Meter, Obstacle, PlayOptions, Player, Repeat, Sound, Source, Spot,
-        UpNext,
+        self, Event, Events, Meter, Obstacle, PlayOptions, Player, Repeat, Resume, Sound, Source,
+        Spot, UpNext,
     },
     ui::picture,
 };
@@ -25,6 +26,10 @@ const START_PATIENCE: Duration = Duration::from_secs(5);
 const POINTING: Duration = Duration::from_millis(250);
 /// Most tracks begin sooner than this, so saying that they load would only flicker.
 const LOADING_SHOWN_AFTER: Duration = Duration::from_millis(400);
+/// How many of the next songs the player tells about.
+const MOST_UPCOMING: usize = 100;
+/// Going back restarts a song that is further along than this, in seconds.
+const RESTART_AFTER: f32 = 3.;
 
 /// What is playing and how.
 ///
@@ -57,6 +62,18 @@ pub struct Playback {
     loading: Option<Instant>,
     /// The songs after the current one.
     up_next: UpNext,
+    /// What was asked to play last, unless only Spotify knows its songs.
+    songs: Option<Arc<[String]>>,
+    /// The track is from last time. The player knows nothing of it until it plays.
+    resting: bool,
+    /// What the player says comes next while something else is shown.
+    heard: Option<UpNext>,
+    /// Who listens.
+    username: String,
+    /// Where they left off, until there is a player.
+    left: Option<LeftOff>,
+    /// The liked songs, if they are not the same as on Spotify.
+    liked_songs: Option<Arc<[String]>>,
     /// Why the music stopped although there was more to play.
     problem: Option<&'static str>,
     /// The song under the pointer, which is prepared if the pointer stays.
@@ -118,6 +135,12 @@ impl Playback {
             last_skip: None,
             loading: None,
             up_next: UpNext::default(),
+            songs: None,
+            resting: false,
+            heard: None,
+            username: String::new(),
+            left: None,
+            liked_songs: None,
             problem: None,
             pointing: None,
             listener: Task::ready(()),
@@ -129,6 +152,9 @@ impl Playback {
     pub fn connect(&mut self, player: Player, mut events: Events, cx: &mut Context<Self>) {
         self.player = Some(player);
         self.obstacle = None;
+        if let Some(left) = self.left.take() {
+            self.rest(left);
+        }
         self.listener = cx.spawn(async move |this, cx| {
             while let Some(event) = events.recv().await {
                 let handled = this.update(cx, |this, cx| {
@@ -152,12 +178,104 @@ impl Playback {
 
     /// Stops the music and gives the player up.
     pub fn disconnect(&mut self, cx: &mut Context<Self>) {
+        self.left = self.left_off().or(self.left.take());
+        self.resting = false;
+        self.heard = None;
+        self.songs = None;
         self.player = None;
         self.obstacle = None;
         self.listener = Task::ready(());
         self.up_next = UpNext::default();
         self.handle(Event::Stopped, cx);
         self.update_ticker(cx);
+        cx.notify();
+    }
+
+    /// Finds out where this person left off, which shows once there is a player.
+    pub fn recall(&mut self, username: String) {
+        if self
+            .left
+            .as_ref()
+            .is_none_or(|left| left.username != username)
+        {
+            self.left = LeftOff::load(&username);
+        }
+        self.username = username;
+    }
+
+    pub fn forget_left_off(&mut self) {
+        self.left = None;
+        LeftOff::forget();
+    }
+
+    /// Where the person is in the music, to go on there next time.
+    pub fn left_off(&self) -> Option<LeftOff> {
+        let track = self.track.as_ref()?;
+        let (songs, _) = self.list()?;
+        Some(LeftOff {
+            username: self.username.clone(),
+            track: spotify::Track {
+                uri: track.uri.to_string(),
+                title: track.title.to_string(),
+                artist: track.artist.to_string(),
+                duration: track.duration,
+            },
+            position: self.clock.position().clamp(0., track.duration),
+            songs: songs.to_vec(),
+            queued: self.up_next.queued.clone(),
+            upcoming: self.up_next.upcoming.clone(),
+        })
+    }
+
+    /// Shows what played last time, without playing it.
+    fn rest(&mut self, left: LeftOff) {
+        self.command(|player| player.prepare(&left.track.uri));
+        self.track = Some(left.track.into());
+        self.clock = Clock::stopped(left.position);
+        self.songs = Some(left.songs.into());
+        self.up_next = UpNext {
+            queued: left.queued,
+            upcoming: left.upcoming,
+        };
+        self.resting = true;
+    }
+
+    /// The songs that the current one is from, and which of them it is.
+    fn list(&self) -> Option<(Arc<[String]>, usize)> {
+        let current = &self.track.as_ref()?.uri;
+        let upcoming = &self.up_next.upcoming;
+        let next = upcoming.first();
+        let is_followed = |songs: &[String], ix: usize| {
+            let after = songs.get(ix + 1).or(songs.first());
+            next.is_none_or(|next| after == Some(next))
+        };
+        // Something else may play by now, such as a song from the queue.
+        let known = self.songs.as_ref().and_then(|songs| {
+            let mut places = (0..songs.len()).filter(|&ix| **current == *songs[ix]);
+            let place = if self.shuffled {
+                places
+                    .next()
+                    .filter(|_| next.is_none_or(|next| songs.contains(next)))
+            } else {
+                places.find(|&ix| is_followed(songs, ix))
+            };
+            Some((songs.clone(), place?))
+        });
+        known.or_else(|| {
+            let songs = [current.to_string()].into_iter();
+            Some((songs.chain(upcoming.iter().cloned()).collect(), 0))
+        })
+    }
+
+    /// The track that is shown without its cover because the player did not load it.
+    pub fn missing_cover(&self) -> Option<SharedString> {
+        let track = self.track.as_ref().filter(|_| self.resting)?;
+        track.cover.is_none().then(|| track.uri.clone())
+    }
+
+    pub fn show_cover(&mut self, uri: &str, image: Vec<u8>, cx: &mut Context<Self>) {
+        let uri = uri.to_owned();
+        self.handle(Event::Cover { uri, image }, cx);
         cx.notify();
     }
 
@@ -282,11 +400,34 @@ impl Playback {
     /// Pauses or resumes, or starts the liked songs if nothing is playing.
     pub fn toggle_play(&mut self) {
         let Some(player) = &self.player else { return };
-        if self.track.is_some() {
+        if self.resting {
+            self.go_on(self.clock.position());
+        } else if self.track.is_some() {
             player.toggle_play();
         } else if !self.starting || is_due(self.last_start, START_PATIENCE) {
-            self.start(Source::LikedSongs);
+            match self.liked_songs.clone() {
+                Some(songs) => self.play_all(songs),
+                None => self.start(Source::LikedSongs),
+            }
         }
+    }
+
+    /// Sets the liked songs, if they are not the same as on Spotify.
+    pub fn set_liked_songs(&mut self, songs: Option<Arc<[String]>>) {
+        self.liked_songs = songs;
+    }
+
+    /// Plays all of these, beginning anywhere if they are shuffled.
+    pub fn play_all(&mut self, uris: Arc<[String]>) {
+        if uris.is_empty() {
+            return;
+        }
+        let first = if self.shuffled {
+            (Uuid::new_v4().as_u128() % uris.len() as u128) as usize
+        } else {
+            0
+        };
+        self.play(Source::Songs { uris, first });
     }
 
     /// Plays something else from now on.
@@ -331,11 +472,40 @@ impl Playback {
         self.set_queued(queued);
     }
 
-    /// Takes a song out of the queue.
-    pub fn unqueue(&mut self, ix: usize) {
+    /// Takes a song out of the queue and returns it.
+    pub fn unqueue(&mut self, ix: usize) -> Option<String> {
         let mut queued = self.up_next.queued.clone();
-        if ix < queued.len() {
-            queued.remove(ix);
+        let song = (ix < queued.len()).then(|| queued.remove(ix));
+        if song.is_some() {
+            self.set_queued(queued);
+        }
+        song
+    }
+
+    /// Puts songs back in the queue where they were.
+    pub fn requeue(&mut self, songs: Vec<String>, ix: usize) {
+        let mut queued = self.up_next.queued.clone();
+        // It got shorter if some of it played in the meantime.
+        let ix = ix.min(queued.len());
+        queued.splice(ix..ix, songs);
+        self.set_queued(queued);
+    }
+
+    /// Takes those of the songs out of the queue again that were just added and did not play yet.
+    pub fn take_back(&mut self, songs: &[String], right_after: bool) {
+        let mut queued = self.up_next.queued.clone();
+        for song in songs.iter().rev() {
+            let mut places = queued.iter();
+            let place = if right_after {
+                places.position(|other| other == song)
+            } else {
+                places.rposition(|other| other == song)
+            };
+            if let Some(ix) = place {
+                queued.remove(ix);
+            }
+        }
+        if queued != self.up_next.queued {
             self.set_queued(queued);
         }
     }
@@ -350,13 +520,18 @@ impl Playback {
         }
     }
 
-    pub fn clear_queue(&mut self) {
+    /// Empties the queue and returns what was in it.
+    pub fn clear_queue(&mut self) -> Vec<String> {
+        let queued = self.up_next.queued.clone();
         self.set_queued(Vec::new());
+        queued
     }
 
     /// It shows at once. The player confirms it when it has done the same.
     fn set_queued(&mut self, queued: Vec<String>) {
-        self.command(|player| player.set_queued(&self.up_next.queued, queued.clone()));
+        if !self.resting {
+            self.command(|player| player.set_queued(&self.up_next.queued, queued.clone()));
+        }
         self.up_next.queued = queued;
     }
 
@@ -366,7 +541,9 @@ impl Playback {
             Spot::Queued(ix) => ix < self.up_next.queued.len(),
             Spot::Upcoming(ix) => ix < self.up_next.upcoming.len(),
         };
-        if known {
+        if known && self.resting {
+            self.leave_for(spot);
+        } else if known {
             let options = self.options();
             self.skip(|this, player| player.jump(spot, &this.up_next, options));
         }
@@ -380,19 +557,77 @@ impl Playback {
         }
     }
 
+    /// Plays the track from last time from this position on, in seconds.
+    fn go_on(&mut self, position: f32) {
+        if let Some((uris, first)) = self.list() {
+            let upcoming = self.up_next.upcoming.clone();
+            self.begin(Source::Songs { uris, first }, Resume { position, upcoming });
+        }
+    }
+
+    /// Plays one of the songs to come instead of the track from last time.
+    fn leave_for(&mut self, spot: Spot) {
+        let mut upcoming = self.up_next.upcoming.clone();
+        let (uris, first) = match spot {
+            Spot::Queued(ix) => {
+                let song = self.up_next.queued.drain(..=ix).next_back();
+                let songs = song.into_iter().chain(upcoming.iter().cloned());
+                (songs.collect(), 0)
+            }
+            Spot::Upcoming(ix) => {
+                let songs = Arc::from(&*upcoming);
+                upcoming.drain(..=ix);
+                (songs, ix)
+            }
+        };
+        let position = 0.;
+        self.begin(Source::Songs { uris, first }, Resume { position, upcoming });
+    }
+
     fn start(&mut self, source: Source) {
+        self.begin(source, Resume::default());
+    }
+
+    fn begin(&mut self, source: Source, resume: Resume) {
         let Some(player) = &self.player else { return };
-        player.play(source, self.options());
+        self.songs = match &source {
+            Source::Songs { uris, .. } => Some(uris.clone()),
+            _ => None,
+        };
+        player.play(source, self.options(), resume);
+        if std::mem::take(&mut self.resting) {
+            // It does not have the queue from last time yet.
+            self.heard = None;
+            if !self.up_next.queued.is_empty() {
+                player.set_queued(&[], self.up_next.queued.clone());
+            }
+        }
         self.starting = true;
         self.problem = None;
         self.last_start = Some(Instant::now());
     }
 
     pub fn next(&mut self) {
+        if self.resting {
+            let spot = match self.up_next.queued.is_empty() {
+                true => Spot::Upcoming(0),
+                false => Spot::Queued(0),
+            };
+            return self.jump(spot);
+        }
         self.skip(|_, player| player.next());
     }
 
     pub fn previous(&mut self) {
+        if self.resting {
+            return match self.list() {
+                Some((uris, at)) if at > 0 && self.position() <= RESTART_AFTER => {
+                    let first = at - 1;
+                    self.start(Source::Songs { uris, first });
+                }
+                _ => self.go_on(0.),
+            };
+        }
         self.skip(|_, player| player.previous());
     }
 
@@ -414,13 +649,28 @@ impl Playback {
         self.scrubbing = None;
         if self.track.is_some() {
             self.clock = self.clock.moved_to(position);
-            self.command(|player| player.seek(position));
+            if !self.resting {
+                self.command(|player| player.seek(position));
+            }
         }
     }
 
     pub fn toggle_shuffle(&mut self) {
+        let list = self.list().filter(|_| self.resting);
         self.shuffled = !self.shuffled;
-        if self.track.is_some() {
+        if let Some((songs, at)) = list {
+            self.up_next.upcoming = if self.shuffled {
+                let others = songs.iter().enumerate().filter(|(ix, _)| *ix != at);
+                let mut others: Vec<_> = others.map(|(_, song)| song.clone()).collect();
+                others.sort_by_cached_key(|_| Uuid::new_v4());
+                others.truncate(MOST_UPCOMING);
+                others
+            } else {
+                let rest = songs[at + 1..].iter();
+                rest.take(MOST_UPCOMING).cloned().collect()
+            };
+            self.songs = Some(songs);
+        } else if self.track.is_some() {
             self.command(|player| player.set_shuffled(self.shuffled));
         }
     }
@@ -431,7 +681,7 @@ impl Playback {
             Repeat::All => Repeat::One,
             Repeat::One => Repeat::Off,
         };
-        if self.track.is_some() {
+        if self.track.is_some() && !self.resting {
             self.command(|player| player.set_repeat(self.repeat));
         }
     }
@@ -475,6 +725,21 @@ impl Playback {
     }
 
     fn apply(&mut self, event: Event) {
+        if self.resting {
+            match event {
+                // Someone started music here from another device.
+                Event::Track(_) | Event::Loading { .. } | Event::Playing { .. } => {
+                    self.resting = false;
+                    self.up_next = self.heard.take().unwrap_or_default();
+                }
+                Event::UpNext(up_next) => {
+                    self.heard = Some(up_next);
+                    return;
+                }
+                Event::Paused { .. } | Event::Moved { .. } | Event::Stopped => return,
+                _ => {}
+            }
+        }
         match event {
             Event::Track(track) => {
                 self.starting = false;
@@ -609,8 +874,89 @@ mod tests {
         playback.unqueue(1);
         playback.unqueue(9);
         assert_eq!(queued(&playback), "dcx");
-        playback.clear_queue();
+        playback.enqueue(vec!["y".into(), "c".into()], false);
+        playback.take_back(&["y".into(), "c".into()], false);
+        playback.enqueue(vec!["c".into()], true);
+        playback.take_back(&["c".into()], true);
+        assert_eq!(queued(&playback), "dcx");
+        let song = playback.unqueue(1).unwrap();
+        playback.requeue(vec![song], 1);
+        let all = playback.clear_queue();
         assert_eq!(queued(&playback), "");
+        playback.requeue(all, 5);
+        assert_eq!(queued(&playback), "dcx");
+    }
+
+    fn owned(songs: &str) -> Vec<String> {
+        songs.chars().map(String::from).collect()
+    }
+
+    /// Someone listened to `songs`, and came back later.
+    fn back(songs: &str, now: &str, queued: &str, upcoming: &str) -> Playback {
+        let up_next = UpNext {
+            queued: owned(queued),
+            upcoming: owned(upcoming),
+        };
+        let mut before = after([
+            track(now),
+            Event::UpNext(up_next),
+            Event::Playing { position: 42. },
+        ]);
+        before.songs = Some(owned(songs).into());
+        let mut back = playback();
+        back.rest(before.left_off().unwrap());
+        back
+    }
+
+    #[test]
+    fn the_music_waits_where_it_was_left() {
+        let playback = back("abcd", "b", "q", "cd");
+        assert!(playback.is_current("b") && !playback.is_playing());
+        assert!((42.0..43.).contains(&playback.position()));
+        assert_eq!(playback.up_next().queued, ["q"]);
+        let (songs, at) = playback.list().unwrap();
+        assert_eq!((songs.join("").as_str(), at), ("abcd", 1));
+        // Leaving again without playing anything changes nothing.
+        assert_eq!(playback.left_off().unwrap().songs, owned("abcd"));
+    }
+
+    #[test]
+    fn songs_from_elsewhere_go_on_with_what_comes_next() {
+        // The first is from the queue, and the other is in the list twice.
+        let list = |playback: Playback| {
+            let (songs, at) = playback.list().unwrap();
+            (songs.join(""), at)
+        };
+        assert_eq!(list(back("abcd", "x", "", "cd")), ("xcd".into(), 0));
+        assert_eq!(list(back("abac", "a", "", "c")), ("abac".into(), 2));
+        assert_eq!(list(back("abc", "c", "", "")), ("abc".into(), 2));
+    }
+
+    #[test]
+    fn shuffling_what_waits_changes_what_comes_next() {
+        let mut playback = back("abcd", "b", "", "cd");
+        playback.toggle_shuffle();
+        let mut next = playback.up_next().upcoming.clone();
+        next.sort();
+        assert_eq!(next, ["a", "c", "d"]);
+        playback.toggle_shuffle();
+        assert_eq!(playback.up_next().upcoming, ["c", "d"]);
+    }
+
+    #[test]
+    fn what_waits_only_goes_once_something_plays() {
+        let mut playback = back("ab", "a", "", "b");
+        let other = UpNext {
+            queued: Vec::new(),
+            upcoming: vec!["y".into()],
+        };
+        playback.apply(Event::UpNext(other));
+        playback.apply(Event::Stopped);
+        assert!(playback.is_current("a"));
+        assert_eq!(playback.up_next().upcoming, ["b"]);
+        playback.apply(track("x"));
+        assert!(playback.is_current("x"));
+        assert_eq!(playback.up_next().upcoming, ["y"]);
     }
 
     #[test]

@@ -17,6 +17,7 @@ use gpui_kit::{
 use super::popup::row;
 use crate::{
     account::{Account, Status, User},
+    local,
     ui::{Cropper, PictureProblem, Warning, avatar, choose_picture},
 };
 
@@ -176,7 +177,7 @@ impl Profile {
                 this.saving = false;
                 match saved {
                     Ok(()) => this.set_new_picture(None, cx),
-                    Err(_) => this.fail("Spotify didn't take the change. Try again later.", cx),
+                    Err(_) => this.fail("Couldn't save the change. Try again later.", cx),
                 }
             });
         })
@@ -214,7 +215,11 @@ impl Profile {
         let picture = user.picture.as_ref().filter(|_| !removing);
         let changed = removing || self.new_name(cx).is_some();
         let note = if changed {
-            "Everyone on Spotify will see this."
+            if local::is_chosen(cx) {
+                "Only you will see this, on this computer."
+            } else {
+                "Everyone on Spotify will see this."
+            }
         } else if user.premium {
             "Spotify Premium"
         } else {
@@ -259,6 +264,7 @@ impl Profile {
                             "The music stops, and you'll need to sign in again to see your library."
                                 .into(),
                         action: "Sign out",
+                        harmful: true,
                     }
                     .open(window, cx, move |window, cx| {
                         Self::sign_out(&account, window, cx);

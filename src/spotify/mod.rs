@@ -27,11 +27,13 @@ use serde::{Deserialize, Serialize};
 
 pub use connection::{Connection, YouTubePlayers, connect};
 pub use images::fetch as fetch_image;
-pub use library::{Collection, Credit, Kind, Library, Releases, Song, song_count};
+pub use library::{Collection, Credit, Kind, Library, Releases, Rights, Song, song_count};
 pub use login::{Login, SignIn};
 pub use lyrics::{Line, Lyrics, Sung, Words, sung};
 pub use meter::Meter;
-pub use player::{Event, Events, PlayOptions, Player, Repeat, Sound, SoundQuality, Source, Track};
+pub use player::{
+    Event, Events, PlayOptions, Player, Repeat, Resume, Sound, SoundQuality, Source, Track,
+};
 pub use profile_editor::ProfileEditor;
 pub use search::Found;
 pub use up_next::{Spot, UpNext};
