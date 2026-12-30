@@ -87,13 +87,15 @@ fn what_sets_orbit_apart_comes_right_after_the_download() {
         assert!(last < here);
         last = here;
     }
-    assert!(last < find("Room for everything else"));
+    assert!(last < find("Seven Orbits in one Spotify"));
 }
 
 #[test]
-fn every_dot_stands_for_ten_megabytes() {
-    let dots = MEMORY.orbit.div_ceil(10) + MEMORY.spotify.div_ceil(10);
-    assert_eq!(page(false, true).matches("<rect").count(), dots as usize);
+fn seven_orbits_fit_in_one_spotify() {
+    assert_eq!(MEMORY.spotify / MEMORY.orbit, 7);
+    let page = page(false, true);
+    assert!(page.contains("7 Orbits") && page.contains(&format!("{} MB", 7 * MEMORY.orbit)));
+    assert!(page.contains(&format!("{} MB", MEMORY.spotify)));
 }
 
 #[test]

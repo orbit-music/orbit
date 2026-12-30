@@ -359,70 +359,52 @@ fn memory() -> Html {
     html! {
         section.memory {
             div.text {
-                h2 { "Room for everything else" }
-                p { "Every dot is " (PER_DOT) " MB of your computer's memory." }
+                h2 { "Seven Orbits in one Spotify" }
+                p { "Even all seven together use less memory than Spotify does." }
             }
-            dl {
-                div.orbit { dt { "Orbit" } dd { (MEMORY.orbit) " MB" } (dots(MEMORY.orbit)) }
-                div { dt { "Spotify" } dd { (MEMORY.spotify) " MB" } (dots(MEMORY.spotify)) }
+            // The script opens them one by one and fills the bar.
+            div.windows aria-hidden="true" {
+                @for ix in 0..ORBITS {
+                    div style={ "--ix:" (ix) } {
+                        (window(html! {
+                            img src="images/midnight.jpg" width="1280" height="820" alt="" loading="lazy";
+                        }))
+                    }
+                }
+            }
+            div.meter data-orbit=(MEMORY.orbit) data-spotify=(MEMORY.spotify)
+                style={ "--part:" (ORBITS * MEMORY.orbit * 100 / MEMORY.spotify) "%" } {
+                p {
+                    b.together { (ORBITS) " Orbits" }
+                    " "
+                    span.sum { (ORBITS * MEMORY.orbit) " MB" }
+                }
+                p { b { "Spotify" } " " (MEMORY.spotify) " MB" }
             }
             p.measured { "Measured on a Mac, with both apps just opened and nothing playing." }
         }
     }
 }
 
-const PER_DOT: u32 = 10;
-
-/// A bar of dots, three high. All bars are as wide as the longest one, so their dots are the same size.
-fn dots(megabytes: u32) -> Html {
-    const ROWS: u32 = 3;
-    let count = |megabytes: u32| megabytes.div_ceil(PER_DOT);
-    let columns = count(MEMORY.orbit.max(MEMORY.spotify)).div_ceil(ROWS);
-    html! {
-        dd.dots aria-hidden="true" {
-            svg viewBox={ "0 0 " (columns * 10 - 2) " " (ROWS * 10 - 2) } {
-                @for ix in 0..count(megabytes) {
-                    rect x=(ix / ROWS * 10) y=(ix % ROWS * 10) width="8" height="8" rx="2.4" {}
-                }
-            }
-        }
-    }
-}
+/// As many as fit in the memory that Spotify uses. The title says it too.
+const ORBITS: u32 = 7;
 
 /// What it means for people, most of whom don't read code.
 fn open_source(data: &Data) -> Html {
     html! {
         section.open {
-            div.text {
-                h2 { "Open source, " br; "so it's yours too" }
-                p {
-                    "Orbit isn't owned by a big company. All of it is out in the open, for everyone."
-                }
-            }
-            ul {
-                li {
-                    (eye())
-                    h3 { "See what it does" }
-                    p {
-                        "Nothing is hidden. Anyone can look inside and check that we keep our \
-                         promises."
-                    }
-                }
-                li {
-                    (pencil())
-                    h3 { "Change what you like" }
-                    p { "Missing something? Add it for yourself, or for everyone who uses Orbit." }
-                }
-                li {
-                    (infinity())
-                    h3 { "Keep it forever" }
-                    p { "The code stays free for everyone. If we ever stop, anyone can carry on." }
-                }
-            }
+            h2 { "Open source, " br; "so it's yours too" }
+            p { "See how it works, change what you like, and make it your own." }
             a.github href=(repository_url()) {
                 (github())
                 "View on GitHub"
                 (count(data.counts.stars, star(), "stars"))
+            }
+            // Everyone's own Orbit. Midnight and Graphite have the same colors, so only one is here.
+            div.planets aria-hidden="true" {
+                @for theme in ["Aurora", "Midnight", "Dusk", "Ember", "Daylight"] {
+                    canvas data-colors=(theme) {}
+                }
             }
         }
     }
@@ -593,7 +575,7 @@ fn join(data: &Data) -> Html {
     let label = html! {
         (discord())
         "Join our Discord"
-        (count(data.counts.members, person(), "members"))
+        (count(data.counts.members, members(), "members"))
     };
     html! {
         @if !DISCORD.is_empty() {
@@ -766,8 +748,13 @@ fn star() -> Html {
     icon("M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9z")
 }
 
-fn person() -> Html {
-    icon("M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2M12 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8z")
+fn members() -> Html {
+    brand(
+        "M8.5 4a4.25 4.25 0 1 0 0 8.5 4.25 4.25 0 0 0 0-8.5zM8.5 14.5C4.4 14.5 1 16.7 1 19.4c0 .6.5 \
+         1.1 1.1 1.1h12.8c.6 0 1.1-.5 1.1-1.1 0-2.7-3.4-4.9-7.5-4.9zM16.5 5a3.5 3.5 0 1 1-1.7 6.56 \
+         6.2 6.2 0 0 0 0-6.12A3.5 3.5 0 0 1 16.5 5zM16.6 14.2c3.6 0 6.4 1.9 6.4 4.3 0 .6-.5 1-1 1h-4\
+         c0-2.1-1.2-3.9-3.1-5.1.5-.1 1.1-.2 1.7-.2z",
+    )
 }
 
 fn list_end() -> Html {
@@ -836,24 +823,6 @@ fn gift() -> Html {
 
 fn code() -> Html {
     icon("M18 16l4-4-4-4M6 8l-4 4 4 4M14.5 4l-5 16")
-}
-
-fn eye() -> Html {
-    icon(
-        "M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 \
-         0M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6",
-    )
-}
-
-fn pencil() -> Html {
-    icon(
-        "M21.17 6.81a1 1 0 0 0-3.98-3.98L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35\
-         -1.32a2 2 0 0 0 .83-.5zM15 5l4 4",
-    )
-}
-
-fn infinity() -> Html {
-    icon("M6 16c5 0 7-8 12-8a4 4 0 0 1 0 8c-5 0-7-8-12-8a4 4 0 1 0 0 8")
 }
 
 /// A crossed out eye.

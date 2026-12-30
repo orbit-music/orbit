@@ -275,6 +275,100 @@ function startComet() {
   animate(hero, draw);
 }
 
+// The planet from the logo, in the colors of the themes
+
+const LEAN = -0.35;
+
+function startPlanet(canvas: HTMLCanvasElement, turn: number) {
+  const colors = themes[canvas.dataset.colors ?? ""].art.map(rgb);
+  const draw = (seconds: number) => {
+    const [width, height] = [canvas.offsetWidth, canvas.offsetHeight];
+    // The glows aren't all at the same place.
+    const time = turn + (calm.matches ? 0 : seconds);
+    const size = min(width * 0.27, height * 0.38);
+    const [long, short] = [size * 1.72, size * 0.46];
+    const heat: Heat = (left, top) => {
+      const [x, y] = [left - width / 2, top - height / 2];
+      const along = x * cos(LEAN) + y * sin(LEAN);
+      const across = y * cos(LEAN) - x * sin(LEAN);
+
+      // About how far it is from the middle of the ring, in pixels.
+      const place = hypot(along / long, across / short);
+      const steep = hypot(along / long ** 2, across / short ** 2) / place;
+      const far = abs(place - 1) / steep;
+      const inside = hypot(x, y) < size;
+      if (inside && across < 0) return body(x, y, across);
+
+      // A glow goes around the ring.
+      const angle = Math.atan2(across / short, along / long);
+      const glow = 0.24 + 0.7 * pow((1 + cos(angle - time * 0.6 + 0.6)) / 2, 2);
+      const ring = glow * bell(far / (size * 0.1));
+      // The planet leaves a gap around it, so the ring stands out.
+      return inside
+        ? max(ring, body(x, y, across) * smooth((far - size * 0.11) / (size * 0.09)))
+        : ring;
+    };
+    /** Lit from the upper left, with bands that drift. */
+    const body = (x: number, y: number, across: number) => {
+      const light = clamp(0.5 - (x * 0.6 + y * 0.8) / size / 2);
+      const bands = 0.07 * sin((across / size) * 9 + sin((x / size) * 2 + time * 0.4));
+      return clamp(0.24 + light * light * 0.78 + bands * (0.4 + light));
+    };
+    drawDots(canvas, width < 150 ? 4 : 5, colors, heat);
+  };
+  animate(canvas, draw);
+}
+
+// Orbit opens again and again, until it takes as much memory as Spotify
+
+function startWindows() {
+  const EACH = 0.55;
+  const stack = find(".windows");
+  const meter = find(".meter");
+  const together = find(".together");
+  const sum = find(".sum");
+  const windows = [...stack.children] as HTMLElement[];
+  const [orbit, spotify] = [Number(meter.dataset.orbit), Number(meter.dataset.spotify)];
+
+  const draw = (time: number) => {
+    let open = 0;
+    let used = 0;
+    windows.forEach((element, ix) => {
+      const part = clamp((time - 0.2 - ix * EACH) / 0.45);
+      const eased = 1 - pow(1 - part, 3);
+      if (part > 0) open++;
+      used += eased * orbit;
+      element.style.opacity = `${clamp(part * 2.5)}`;
+      element.style.transform = `translateY(${(1 - eased) * 26}px) scale(${0.86 + 0.14 * eased})`;
+    });
+    meter.style.setProperty("--part", `${(used / spotify) * 100}%`);
+    together.textContent = open === 1 ? "1 Orbit" : `${open} Orbits`;
+    sum.textContent = `${round(used)} MB`;
+  };
+
+  const LENGTH = windows.length * EACH + 0.5;
+  let began: number | undefined;
+  const time = () => {
+    if (calm.matches) return LENGTH;
+    return began === undefined ? 0 : (performance.now() - began) / 1000;
+  };
+  const frame = () => {
+    draw(time());
+    if (began !== undefined && time() < LENGTH) requestAnimationFrame(frame);
+  };
+  // Starts when it can be seen well, and again after it was gone.
+  new IntersectionObserver(([entry]) => {
+    if (!entry.isIntersecting) {
+      began = undefined;
+      draw(time());
+    } else if (entry.intersectionRatio >= 0.6 && began === undefined) {
+      began = performance.now();
+      frame();
+    }
+  }, { threshold: [0, 0.6] }).observe(stack);
+  calm.addEventListener("change", () => draw(time()));
+}
+
 // The visualizer
 
 function startBars() {
@@ -370,7 +464,7 @@ function glimpse(width: number, height: number): Heat {
 
 function startThemes() {
   const buttons = [...document.querySelectorAll<HTMLButtonElement>("[data-theme]")];
-  const picture = find<HTMLImageElement>("#shot");
+  const pictures = document.querySelectorAll<HTMLImageElement>("#shot, .windows img");
   const source = (name: string) => `images/${name.toLowerCase()}.jpg`;
 
   const show = (name: string, image: string) => {
@@ -385,7 +479,7 @@ function startThemes() {
       style.setProperty(`--${part}`, theme[part]);
     }
     style.colorScheme = theme.light ? "light" : "dark";
-    picture.src = image;
+    for (const picture of pictures) picture.src = image;
     redraws.forEach((redraw) => redraw());
   };
 
@@ -462,5 +556,9 @@ startDownload();
 startOthers();
 startThemes();
 startComet();
+document.querySelectorAll<HTMLCanvasElement>(".planets canvas").forEach((canvas, ix) =>
+  startPlanet(canvas, ix * 1.7)
+);
+startWindows();
 startBars();
 startLyrics();
