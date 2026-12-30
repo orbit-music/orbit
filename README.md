@@ -10,6 +10,7 @@
 A free, open source desktop player for Spotify.<br>
 Zero telemetry, and far lighter on memory than Spotify.
 
+[Website](https://orbit-music.github.io/orbit/) &nbsp;·&nbsp;
 [Download](https://github.com/orbit-music/orbit/releases) &nbsp;·&nbsp;
 [Discord](https://discord.gg/vpvwJjPFrs) &nbsp;·&nbsp;
 [Build it yourself](CONTRIBUTING.md)
