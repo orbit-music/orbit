@@ -1,23 +1,29 @@
 use std::{env, path::Path, process::ExitCode};
 
 use orbit_website::{
-    config,
-    github::{self, Downloads, Person},
+    config, discord,
+    github::{self, Downloads, File, Person},
     serve::serve,
-    site::{self, Data},
+    site::{self, Counts, Data},
 };
 
 const HELP: &str = "\
 cargo run                       show the site on this computer
-cargo run -- --example-release  the same, as if there was a release
+cargo run -- --example-release  the same, as if there was a release, with stars and members
 cargo run -- build              write the site to dist, with what GitHub knows";
 
 fn main() -> ExitCode {
     let arguments: Vec<_> = env::args().skip(1).collect();
     let arguments: Vec<_> = arguments.iter().map(String::as_str).collect();
     let result = match arguments[..] {
-        [] => preview(None),
-        ["--example-release"] => preview(Some(example_downloads())),
+        [] => preview(None, Counts::default()),
+        ["--example-release"] => {
+            let counts = Counts {
+                stars: 1234,
+                members: 567,
+            };
+            preview(Some(example_downloads()), counts)
+        }
         ["build"] => build(),
         _ => Err(HELP.into()),
     };
@@ -30,7 +36,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn preview(downloads: Option<Downloads>) -> Result<(), Box<dyn std::error::Error>> {
+fn preview(downloads: Option<Downloads>, counts: Counts) -> Result<(), Box<dyn std::error::Error>> {
     let krixiup = Person {
         name: "krixiup".into(),
         url: "https://github.com/krixiup".into(),
@@ -39,6 +45,7 @@ fn preview(downloads: Option<Downloads>) -> Result<(), Box<dyn std::error::Error
     let data = Data {
         downloads,
         people: vec![krixiup],
+        counts,
         published: false,
     };
     let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("target/preview");
@@ -49,6 +56,7 @@ fn build() -> Result<(), Box<dyn std::error::Error>> {
     let data = Data {
         downloads: github::downloads()?,
         people: github::contributors()?,
+        counts: counts(),
         published: true,
     };
     let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("dist");
@@ -58,16 +66,34 @@ fn build() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// The page is fine without them, so a problem here doesn't stop it.
+fn counts() -> Counts {
+    let stars = github::stars().unwrap_or_else(|error| {
+        eprintln!("No number of stars: {error}");
+        0
+    });
+    let members = discord::members(config::DISCORD).unwrap_or_else(|error| {
+        eprintln!("No number of members: {error}");
+        None
+    });
+    Counts {
+        stars,
+        members: members.unwrap_or(0),
+    }
+}
+
 fn example_downloads() -> Downloads {
-    let file = |ending: &str| {
-        let releases = format!("{}/releases/download", config::repository_url());
-        format!("{releases}/v0.1.0/Orbit-Music-0.1.0-{ending}")
+    let releases = format!("{}/releases", config::repository_url());
+    let file = |ending: &str, megabytes: u64| File {
+        address: format!("{releases}/download/v0.1.0/Orbit-Music-0.1.0-{ending}"),
+        size: megabytes * 1_000_000,
     };
     Downloads {
         version: "0.1.0".into(),
-        mac: file("mac-arm64.dmg"),
-        windows: file("windows-x64-setup.exe"),
-        linux: file("linux-x86_64.AppImage"),
-        debian: file("linux-amd64.deb"),
+        news: format!("{releases}/tag/v0.1.0"),
+        mac: file("mac-arm64.dmg", 24),
+        windows: file("windows-x64-setup.exe", 21),
+        linux: file("linux-x86_64.AppImage", 38),
+        debian: file("linux-amd64.deb", 23),
     }
 }

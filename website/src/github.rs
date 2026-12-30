@@ -1,4 +1,4 @@
-//! The newest release and the people behind Orbit, from GitHub.
+//! The newest release, the people behind Orbit and the stars it has, from GitHub.
 
 use std::env;
 
@@ -11,6 +11,8 @@ type Error = Box<dyn std::error::Error>;
 #[derive(Debug, Deserialize)]
 pub struct Release {
     pub tag_name: String,
+    /// The page that says what is new.
+    pub html_url: String,
     pub assets: Vec<Asset>,
 }
 
@@ -18,16 +20,27 @@ pub struct Release {
 pub struct Asset {
     pub name: String,
     pub browser_download_url: String,
+    /// In bytes.
+    pub size: u64,
 }
 
 /// Where to download the newest version, for every system.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Downloads {
     pub version: String,
-    pub mac: String,
-    pub windows: String,
-    pub linux: String,
-    pub debian: String,
+    /// The page that says what is new.
+    pub news: String,
+    pub mac: File,
+    pub windows: File,
+    pub linux: File,
+    pub debian: File,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct File {
+    pub address: String,
+    /// In bytes.
+    pub size: u64,
 }
 
 impl Downloads {
@@ -40,11 +53,15 @@ impl Downloads {
                 .iter()
                 .find(|asset| asset.name.ends_with(ending));
             asset
-                .map(|asset| asset.browser_download_url.clone())
+                .map(|asset| File {
+                    address: asset.browser_download_url.clone(),
+                    size: asset.size,
+                })
                 .ok_or_else(|| format!("{} has no {ending} file", release.tag_name))
         };
         Ok(Self {
             version: release.tag_name.trim_start_matches('v').to_owned(),
+            news: release.html_url.clone(),
             mac: find(".dmg")?,
             windows: find(".exe")?,
             linux: find(".AppImage")?,
@@ -98,6 +115,14 @@ pub fn contributors() -> Result<Vec<Person>, Error> {
     people(contributors).into_iter().map(person).collect()
 }
 
+pub fn stars() -> Result<u64, Error> {
+    #[derive(Deserialize)]
+    struct Repository {
+        stargazers_count: u64,
+    }
+    Ok(get::<Repository>("")?.stargazers_count)
+}
+
 /// Someone's picture on GitHub, without asking who works on Orbit.
 pub fn picture_of(name: &str) -> Result<Vec<u8>, ureq::Error> {
     picture(&format!("https://github.com/{name}.png?size=192"))
@@ -109,6 +134,7 @@ fn picture(address: &str) -> Result<Vec<u8>, ureq::Error> {
 
 fn get<T: DeserializeOwned>(what: &str) -> Result<T, ureq::Error> {
     let address = format!("https://api.github.com/repos/{REPOSITORY}/{what}");
+    let address = address.trim_end_matches('/');
     let mut request = ureq::get(address).header("Accept", "application/vnd.github+json");
     // GitHub Actions has one. Without it, a private repository looks as if it didn't exist.
     if let Ok(token) = env::var("GITHUB_TOKEN") {

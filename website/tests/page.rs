@@ -1,25 +1,34 @@
 use orbit_website::{
-    config::DISCORD,
-    github::{Downloads, Person},
-    page::render,
-    site::Data,
+    config::{DISCORD, MEMORY},
+    github::{Downloads, File, Person},
+    page::{PRIVACY, render, render_privacy},
+    site::{Counts, Data},
 };
 
 fn page(released: bool, published: bool) -> String {
-    let file = |name: &str| format!("https://files/{name}");
+    page_with(released, published, Counts::default())
+}
+
+fn page_with(released: bool, published: bool, counts: Counts) -> String {
+    let file = |name: &str, size: u64| File {
+        address: format!("https://files/{name}"),
+        size,
+    };
     let data = Data {
         downloads: released.then(|| Downloads {
             version: "0.2.0".into(),
-            mac: file("a.dmg"),
-            windows: file("a.exe"),
-            linux: file("a.AppImage"),
-            debian: file("a.deb"),
+            news: "https://news".into(),
+            mac: file("a.dmg", 24_499_999),
+            windows: file("a.exe", 24_500_000),
+            linux: file("a.AppImage", 1),
+            debian: file("a.deb", 38_000_000),
         }),
         people: vec![Person {
             name: "<b>&".into(),
             url: "https://github.com/someone".into(),
             picture: Some(vec![]),
         }],
+        counts,
         published,
     };
     render(&data).into_string()
@@ -78,5 +87,59 @@ fn what_sets_orbit_apart_comes_right_after_the_download() {
         assert!(last < here);
         last = here;
     }
-    assert!(last < find("See what you hear"));
+    assert!(last < find("Room for everything else"));
+}
+
+#[test]
+fn every_dot_stands_for_ten_megabytes() {
+    let dots = MEMORY.orbit.div_ceil(10) + MEMORY.spotify.div_ceil(10);
+    assert_eq!(page(false, true).matches("<rect").count(), dots as usize);
+}
+
+#[test]
+fn counts_only_show_up_when_there_are_some() {
+    assert!(!page(false, false).contains("class=\"count\""));
+    let counts = |stars, members| page_with(false, false, Counts { stars, members });
+    // At the top, and where it says that Orbit is open source.
+    assert_eq!(counts(7, 0).matches("class=\"count\"").count(), 2);
+    let page = counts(1_299, 25_600);
+    assert!(page.contains("aria-label=\"1299 stars\"") && page.contains("1.2k</span>"));
+    assert!(page.contains("aria-label=\"25600 members\"") && page.contains("25k</span>"));
+    assert!(counts(2_050, 0).contains("2k</span>"));
+}
+
+#[test]
+fn the_privacy_policy_can_be_found_and_leads_back() {
+    assert!(page(false, true).contains(&format!("href=\"{PRIVACY}\"")));
+    let data = Data {
+        downloads: None,
+        people: vec![],
+        counts: Counts::default(),
+        published: true,
+    };
+    let policy = render_privacy(&data).into_string();
+    assert!(policy.contains("<h1>Privacy Policy</h1>") && policy.contains("href=\"./\""));
+    // The script expects everything that is on the first page.
+    assert!(!policy.contains("<script"));
+}
+
+#[test]
+fn downloads_say_how_large_they_are() {
+    let released = page(true, true);
+    for size in [
+        ".dmg, 24 MB",
+        ".exe, 25 MB",
+        ".AppImage, 1 MB",
+        ".deb, 38 MB",
+    ] {
+        assert_eq!(released.matches(size).count(), 1, "{size}");
+    }
+    assert!(!page(false, true).contains(".dmg,"));
+}
+
+#[test]
+fn a_new_version_is_only_news_once_it_is_out() {
+    let released = page(true, true);
+    assert!(released.contains("Orbit 0.2.0 is out") && released.contains("href=\"https://news\""));
+    assert!(!page(false, true).contains("class=\"news\""));
 }

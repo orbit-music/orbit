@@ -17,7 +17,7 @@ interface Theme {
 /** How hot it is at a place, from 0 to 1. */
 type Heat = (x: number, y: number) => number;
 
-const { PI, abs, atan2, cos, exp, hypot, max, min, pow, round, sin } = Math;
+const { PI, abs, cos, exp, hypot, max, min, pow, round, sin } = Math;
 
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 const themes: Record<string, Theme> = JSON.parse(find("#theme-data").textContent ?? "{}");
@@ -130,55 +130,147 @@ addEventListener("resize", () => redraws.forEach((redraw) => redraw()));
 
 // The comet
 
+const TILT = -0.2;
+
+/** `depth` goes from -1, far behind the window, to 1 in front of it. `out` points away from it. */
+type Point = { x: number; y: number; depth: number; out: [number, number] };
+
+/** The path around the window, by angle or by how far along it something is. */
+function follow(long: number, short: number) {
+  const STEPS = 720;
+  const at = (angle: number): Point => {
+    const turn = (x: number, y: number): [number, number] => [
+      x * cos(TILT) - y * sin(TILT),
+      x * sin(TILT) + y * cos(TILT),
+    ];
+    const [x, y] = turn(long * cos(angle), short * sin(angle));
+    const steep = hypot(short * cos(angle), long * sin(angle));
+    const out = turn((short * cos(angle)) / steep, (long * sin(angle)) / steep);
+    return { x, y, depth: sin(angle), out };
+  };
+  // How far it is from the start to every step.
+  const ways = [0];
+  for (let step = 1; step <= STEPS; step++) {
+    const [from, to] = [at(((step - 1) / STEPS) * 2 * PI), at((step / STEPS) * 2 * PI)];
+    ways.push(ways[step - 1] + hypot(to.x - from.x, to.y - from.y));
+  }
+  const length = ways[STEPS];
+
+  const wayTo = (angle: number) => {
+    const step = ((((angle / (2 * PI)) % 1) + 1) % 1) * STEPS;
+    const from = min(Math.floor(step), STEPS - 1);
+    return ways[from] + (ways[from + 1] - ways[from]) * (step - from);
+  };
+  const along = (way: number) => {
+    const rest = ((way % length) + length) % length;
+    let [from, to] = [0, STEPS];
+    while (to - from > 1) {
+      const middle = (from + to) >> 1;
+      if (ways[middle] <= rest) from = middle;
+      else to = middle;
+    }
+    const part = (rest - ways[from]) / (ways[to] - ways[from]);
+    return at(((from + part) / STEPS) * 2 * PI);
+  };
+  return { length, wayTo, along };
+}
+
 function startComet() {
   const hero = find(".hero");
   const stage = find(".stage");
+  const words = find(".words");
   const behind = find<HTMLCanvasElement>(".comet.behind");
   const before = find<HTMLCanvasElement>(".comet.before");
 
   const draw = (seconds: number) => {
     const small = innerWidth < 760;
     const width = hero.offsetWidth;
-    const long = small ? width * 0.52 : min(width * 0.47, stage.offsetWidth * 0.72);
+    const long = small ? width * 0.52 : min(width * 0.47, stage.offsetWidth * 0.68);
     const short = long * (small ? 0.42 : 0.3);
-    const middle = stage.offsetTop + stage.offsetHeight * (small ? 0.4 : 0.27);
+    const middle = stage.offsetTop + stage.offsetHeight * (small ? 0.4 : 0.33);
     const reach = short + long * 0.4;
     for (const canvas of [behind, before]) {
       canvas.style.top = `${middle - reach}px`;
       canvas.style.height = `${reach * 2}px`;
     }
+    const pitch = small ? 6 : 9;
+    const path = follow(long, short);
     const time = calm.matches ? 0 : seconds;
     const head = 0.35 + time * 0.16 + (calm.matches ? 0 : scrollY * 0.0018);
     const edge = stage.offsetWidth / 2;
-    const [tiltCos, tiltSin] = [cos(-0.2), sin(-0.2)];
-    const pitch = small ? 6 : 9;
 
-    const orbit = (inFront: boolean): Heat => (left, top) => {
-      const [x, y] = [left - width / 2, top - reach];
-      const along = x * tiltCos + y * tiltSin;
-      const across = y * tiltCos - x * tiltSin;
-      if (across > 0 !== inFront) return 0;
-      const around = hypot(along / long, across / short);
-      const slope = hypot(along / long / long, across / short / short) / around;
-      const distance = (around - 1) / slope;
-      if (abs(distance) > 90) return 0;
-      const angle = atan2(across / short, along / long);
-      const behindHead = (((head - angle) % (2 * PI)) + 2 * PI) % (2 * PI);
-      const tail = behindHead < 3.6 ? pow(1 - behindHead / 3.6, 1.5) : 0;
-      const nose = clamp(1 - (2 * PI - behindHead) / 0.12);
-      let glow = max(tail, nose);
-      let thin = 1;
-      if (inFront) {
-        // Over the window it gets thinner, so the app stays readable.
-        const over = smooth((edge - abs(x)) / 90);
-        glow *= 1 - 0.45 * over;
-        thin = 1 - 0.55 * over;
+    // Round marks along the path, the brightest one winning. Measuring how far a dot is from the
+    // path instead gives creases where the turns are tighter than the comet is wide.
+    const columns = Math.ceil(width / pitch);
+    const rows = Math.ceil((2 * reach) / pitch);
+    const field = new Float32Array(columns * rows);
+    const mark = (x: number, y: number, size: number, heat: number) => {
+      const [left, top] = [(x + width / 2) / pitch - 0.5, (y + reach) / pitch - 0.5];
+      const far = (size * 2.2) / pitch;
+      for (let row = max(0, Math.ceil(top - far)); row <= min(rows - 1, top + far); row++) {
+        const start = max(0, Math.ceil(left - far));
+        for (let column = start; column <= min(columns - 1, left + far); column++) {
+          const here = heat * bell((hypot(column - left, row - top) * pitch) / size);
+          const at = row * columns + column;
+          if (here > field[at]) field[at] = here;
+        }
       }
-      const thickness = ((small ? 7 : 10) + (small ? 14 : 30) * glow) * thin;
-      return max(1.02 * glow * bell(distance / thickness), 0.05 * bell(distance / (small ? 4 : 6)));
     };
-    drawDots(behind, pitch, art, orbit(false));
-    drawDots(before, pitch, art, orbit(true));
+
+    // The comet keeps its shape in every window: its thickness grows with its path.
+    const scale = long / (small ? 390 : 600);
+    // Over the window everything gets thinner, so the app stays readable.
+    const over = (point: Point) =>
+      point.depth > 0 ? smooth((edge - abs(point.x)) / (90 * scale)) : 0;
+    const start = path.wayTo(head);
+    for (let way = 0; way < path.length; way += 4) {
+      const point = path.along(way);
+      mark(point.x, point.y, 6 * scale, 0.05);
+    }
+
+    // It swells and narrows, glows unevenly and sways, more so towards its end. The waves don't fit
+    // into each other, so it never looks the same twice.
+    const tail = path.length * 0.56;
+    for (let behindHead = 0; behindHead < tail; behindHead += 4) {
+      const point = path.along(start - behindHead);
+      const place = behindHead / tail;
+      const wave = behindHead / long;
+      const swell = 1 + 0.34 * sin(wave * 6.1 - time * 0.9) +
+        0.2 * sin(wave * 13.7 + time * 0.55 + 1);
+      const patches = 0.86 + 0.14 * sin(wave * 8.3 + time * 0.7 + 2);
+      const sway = scale * 22 * smooth(place * 1.6) * sin(wave * 4.3 - time * 0.6);
+      const covering = over(point);
+      const glow = pow(1 - place, 1.35) * patches * (1 - 0.45 * covering);
+      // Narrow at the very front, widest shortly after.
+      const nose = 0.62 + 0.38 * smooth(behindHead / (scale * 90));
+      const size = scale * (9 + 33 * glow) * swell * nose * (1 - 0.55 * covering) *
+        (1 + 0.18 * point.depth);
+      mark(point.x + point.out[0] * sway, point.y + point.out[1] * sway, size, 1.05 * glow);
+    }
+
+    // Flecks that come loose near the head, drift off and go out.
+    const FLECKS = 5;
+    const textEnd = words.offsetTop + words.offsetHeight;
+    for (let ix = 0; ix < FLECKS; ix++) {
+      const age = (ix / FLECKS + time * 0.035) % 1;
+      const point = path.along(start - tail * (0.08 + 0.75 * age));
+      const side = ix % 2 ? 1 : -1;
+      const away = scale * side * (44 + 26 * age + 8 * sin(ix * 2.4 + time * 0.5));
+      const size = scale * (17 + 6 * sin(ix * 4.1 + 1)) * (1 - 0.35 * age);
+      const [x, y] = [point.x + point.out[0] * away, point.y + point.out[1] * away];
+      // Never into the text above.
+      const clear = smooth((middle + y - size * 2 - textEnd) / 20);
+      const glow = 0.52 * sin(PI * age) * (1 - over(point)) * clear;
+      if (glow > 0) mark(x, y, size, glow);
+    }
+
+    const heat = (inFront: boolean): Heat => (left, top) => {
+      const [x, y] = [left - width / 2, top - reach];
+      if (y * cos(TILT) - x * sin(TILT) > 0 !== inFront) return 0;
+      return field[Math.floor(top / pitch) * columns + Math.floor(left / pitch)];
+    };
+    drawDots(behind, pitch, art, heat(false));
+    drawDots(before, pitch, art, heat(true));
   };
   animate(hero, draw);
 }
@@ -327,19 +419,6 @@ function startThemes() {
   }
 }
 
-// The switch
-
-function startSwitch() {
-  const button = find("#save");
-  const detail = find("#save-detail");
-  const texts = [detail.textContent ?? "", detail.dataset.on ?? ""];
-  button.addEventListener("click", () => {
-    const on = button.getAttribute("aria-checked") !== "true";
-    button.setAttribute("aria-checked", `${on}`);
-    detail.textContent = texts[on ? 1 : 0];
-  });
-}
-
 // The download
 
 function startDownload() {
@@ -356,6 +435,7 @@ function startDownload() {
   const address = (id: string) => find<HTMLAnchorElement>(`.others [data-system=${id}]`).href;
   if (!(button instanceof HTMLAnchorElement)) return;
   button.href = address(system);
+  find(`.download-all [data-system=${system}]`).classList.add("yours");
   if (system === "mac") note.textContent = "For Macs with Apple silicon (M1 or newer)";
   if (system === "windows") note.textContent = "For 64-bit Windows";
   if (system === "linux") {
@@ -381,7 +461,6 @@ function startOthers() {
 startDownload();
 startOthers();
 startThemes();
-startSwitch();
 startComet();
 startBars();
 startLyrics();

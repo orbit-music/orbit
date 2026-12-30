@@ -4,9 +4,11 @@ fn release(files: &[&str]) -> Release {
     let asset = |name: &&str| Asset {
         name: name.to_string(),
         browser_download_url: format!("https://files/{name}"),
+        size: name.len() as u64,
     };
     Release {
         tag_name: "v0.2.0".into(),
+        html_url: "https://news".into(),
         assets: files.iter().map(asset).collect(),
     }
 }
@@ -22,10 +24,12 @@ const FILES: [&str; 4] = [
 fn every_system_gets_its_file() {
     let downloads = Downloads::of(&release(&FILES)).unwrap();
     assert_eq!(downloads.version, "0.2.0");
-    assert!(downloads.mac.ends_with("mac-arm64.dmg"));
-    assert!(downloads.windows.ends_with("windows-x64-setup.exe"));
-    assert!(downloads.linux.ends_with("linux-x86_64.AppImage"));
-    assert!(downloads.debian.ends_with("linux-amd64.deb"));
+    assert_eq!(downloads.news, "https://news");
+    assert_eq!(downloads.mac.size, FILES[2].len() as u64);
+    assert!(downloads.mac.address.ends_with("mac-arm64.dmg"));
+    assert!(downloads.windows.address.ends_with("windows-x64-setup.exe"));
+    assert!(downloads.linux.address.ends_with("linux-x86_64.AppImage"));
+    assert!(downloads.debian.address.ends_with("linux-amd64.deb"));
 }
 
 #[test]

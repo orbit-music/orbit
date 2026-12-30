@@ -15,8 +15,16 @@ use crate::{
 pub struct Data {
     pub downloads: Option<Downloads>,
     pub people: Vec<Person>,
+    pub counts: Counts,
     /// Whether it is for everyone, or only for this computer.
     pub published: bool,
+}
+
+/// Left out of the page while there are none.
+#[derive(Default)]
+pub struct Counts {
+    pub stars: u64,
+    pub members: u64,
 }
 
 const SCRIPTS: [&str; 2] = ["site", "system"];
@@ -27,6 +35,8 @@ pub fn write(out: &Path, data: &Data) -> Result<(), Box<dyn std::error::Error>> 
     fs::create_dir_all(out.join("people"))?;
 
     fs::write(out.join("index.html"), page::render(data).into_string())?;
+    let privacy = page::render_privacy(data).into_string();
+    fs::write(out.join(page::PRIVACY), privacy)?;
     fs::copy(assets.join("style.css"), out.join("style.css"))?;
     for name in SCRIPTS {
         let typescript = fs::read_to_string(assets.join(name).with_extension("ts"))?;

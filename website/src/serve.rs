@@ -26,7 +26,7 @@ fn answer(request: Request, out: &Path, data: &Data) -> std::io::Result<()> {
         "" => "index.html",
         path => path,
     };
-    if path == "index.html"
+    if path.ends_with(".html")
         && let Err(error) = site::write(out, data)
     {
         eprintln!("{error}");
