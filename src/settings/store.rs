@@ -9,55 +9,72 @@ use std::{
 };
 
 use gpui_kit::{App, Context, Global, SharedString};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::{
     config,
     spotify::{MusicSource, Sound, SoundQuality},
-    theme::{self, Palette},
+    theme::{self, Appearance, Color, Palette, Part, fonts},
 };
+
+use super::schema;
 
 /// How often the file is looked at for changes.
 const CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
-/// What settings.json holds. Whatever it leaves out has its default.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+// Editors show the comments on everything here that is in the file.
+
+/// The settings of Orbit Music. Whatever is left out has its default.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
+#[schemars(extend("additionalProperties" = false))]
 pub struct Settings {
-    /// The name of a theme, either one of the app's or one from `themes`.
+    /// Lets your editor suggest and check what is in this file.
+    #[serde(rename = "$schema")]
+    schema: String,
+    /// The name of a theme, either one that comes with the app or one of your own from "themes".
     pub theme: String,
+    /// The font of the whole app: one on this computer, or "System default".
+    pub font: String,
     /// Whether the art on the home page flows.
     pub moving_art: bool,
-    /// Whether the seek bar moves to the music, and how strongly, from 0 to 100.
+    /// Whether the progress bar moves to the music.
     pub visualizer: bool,
+    /// How strongly it does, from 0 to 100.
+    #[schemars(range(max = 100))]
     pub visualizer_sensitivity: u8,
-    /// Turns every animation off. Otherwise the system decides.
+    /// Turns all animations off. Otherwise your system decides.
     pub reduce_motion: bool,
+    /// The page you see when the app opens.
     pub start_page: StartPage,
-    /// Whether likes, playlists and the profile are changed on Spotify, or only here.
+    /// Whether likes, playlists and your profile are changed on Spotify, or only here.
     pub save_to_spotify: bool,
-    /// Where the audio comes from. Left out, that depends on the account.
+    /// Where the audio comes from. Left out, that depends on your account.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub music_from: Option<MusicSource>,
     /// How much room played songs from YouTube may take, in gigabytes.
     pub saved_songs_gb: u32,
-    /// Whether the app opens with the song that played last.
+    /// Whether the app opens with your last song, ready to play.
     pub pick_up_where_left_off: bool,
-    /// What swiping a song with two fingers does.
+    /// What swiping a song to the right with two fingers does.
     pub swipe_right: SwipeAction,
+    /// What swiping a song to the left with two fingers does.
     pub swipe_left: SwipeAction,
+    /// How good songs from Spotify sound. Changes with the next song.
     pub sound_quality: SoundQuality,
     /// Plays quiet and loud songs equally loud.
     pub even_volume: bool,
-    /// The person's own themes.
+    /// Your own themes, by name.
     pub themes: BTreeMap<String, Palette>,
     /// Anything the app does not know, which stays in the file.
     #[serde(flatten)]
+    #[schemars(skip)]
     unknown: Map<String, Value>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum StartPage {
     Home,
@@ -65,7 +82,7 @@ pub enum StartPage {
     Library,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SwipeAction {
     Queue,
@@ -98,7 +115,9 @@ impl SwipeAction {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            schema: format!("./{}", schema::FILE),
             theme: theme::DEFAULT.into(),
+            font: fonts::SYSTEM.into(),
             moving_art: true,
             visualizer: true,
             visualizer_sensitivity: 25,
@@ -120,7 +139,10 @@ impl Default for Settings {
 
 impl Settings {
     fn parse(bytes: &[u8]) -> Result<Self, String> {
-        let settings: Self = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+        let mut settings: Self =
+            serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+        // Was a setting once. Editors would point it out as a mistake.
+        settings.unknown.remove("lyrics_style");
         if settings.find(&settings.theme).is_none() {
             return Err(format!("there is no theme called “{}”", settings.theme));
         }
@@ -145,6 +167,55 @@ impl Settings {
                 (name, palette.clone())
             }))
             .collect()
+    }
+
+    /// Whether the chosen theme is one of the person's own, and not one of the app's.
+    pub fn has_own_theme(&self) -> bool {
+        self.themes.contains_key(&self.theme)
+    }
+
+    /// Changes the chosen theme. One of the app's stays as it is, and gets a copy to change.
+    fn edit_theme(&mut self, edit: impl FnOnce(&mut Palette)) {
+        if !self.has_own_theme() {
+            self.copy_theme();
+        }
+        if let Some(palette) = self.themes.get_mut(&self.theme) {
+            edit(palette);
+        }
+    }
+
+    pub fn set_color(&mut self, part: Part, color: Color) {
+        if self.palette().color(part) != Some(color) {
+            self.edit_theme(|palette| palette.set_color(part, color));
+        }
+    }
+
+    pub fn set_appearance(&mut self, appearance: Appearance) {
+        if self.palette().appearance != appearance {
+            self.edit_theme(|palette| palette.appearance = appearance);
+        }
+    }
+
+    /// Gives one of the person's own themes another name, unless that is taken.
+    pub fn rename_theme(&mut self, from: &str, to: &str) {
+        let to = to.trim();
+        if to.is_empty() || self.find(to).is_some() {
+            return;
+        }
+        if let Some(palette) = self.themes.remove(from) {
+            self.themes.insert(to.to_owned(), palette);
+            if self.theme == from {
+                self.theme = to.to_owned();
+            }
+        }
+    }
+
+    /// Deletes one of the person's own themes.
+    pub fn delete_theme(&mut self, name: &str) {
+        self.themes.remove(name);
+        if self.find(&self.theme).is_none() {
+            self.theme = theme::DEFAULT.into();
+        }
     }
 
     fn find(&self, theme: &str) -> Option<Palette> {
@@ -200,6 +271,10 @@ pub fn init(cx: &mut App) {
         }
     };
     take_in(read(&path), cx);
+    if lacks_schema(&path) {
+        change(cx, |_| {});
+    }
+    schema::init(cx);
 
     cx.spawn(async move |cx| {
         let mut seen = last_change(&path);
@@ -276,7 +351,7 @@ pub fn open_file(cx: &mut App) {
         Ok(path) => path,
         Err(_) => return,
     };
-    if !path.exists() {
+    if !path.exists() || lacks_schema(&path) {
         change(cx, |_| {});
     }
     if cfg!(target_os = "macos") {
@@ -304,6 +379,12 @@ fn read(path: &Path) -> File {
         Ok(None) => Ok(None),
         Err(error) => Err(error.to_string()),
     }
+}
+
+/// Whether there is a file from before editors could help with it.
+fn lacks_schema(path: &Path) -> bool {
+    let file = config::read(path).ok().flatten();
+    file.is_some_and(|json| !String::from_utf8_lossy(&json).contains("\"$schema\""))
 }
 
 fn last_change(path: &PathBuf) -> Option<std::time::SystemTime> {
@@ -351,6 +432,39 @@ mod tests {
         let json = String::from_utf8(settings.to_json()).unwrap();
         assert!(json.contains("from_the_future"));
         assert_eq!(parse(&json), Ok(settings));
+    }
+
+    #[test]
+    fn changing_a_theme_of_the_app_changes_a_copy() {
+        let mut settings = parse(r#"{ "theme": "Dusk" }"#).unwrap();
+        let dusk = settings.palette();
+        settings.set_color(Part::Text, dusk.text);
+        assert_eq!(settings.theme, "Dusk");
+
+        settings.set_color(Part::Text, Color(0x123456));
+        settings.set_color(Part::Art(0), Color(0x654321));
+        settings.set_appearance(Appearance::Light);
+        assert_eq!(settings.theme, "My theme");
+        assert_eq!(settings.themes.len(), 1);
+        assert_eq!(settings.palette().text, Color(0x123456));
+        assert_eq!(settings.palette().background, dusk.background);
+        assert_eq!(settings.find("Dusk"), Some(dusk));
+    }
+
+    #[test]
+    fn own_themes_can_be_renamed_and_deleted() {
+        let mut settings = Settings::default();
+        settings.copy_theme();
+        for taken in ["", "  ", "Dusk", "My theme"] {
+            settings.rename_theme("My theme", taken);
+            assert_eq!(settings.theme, "My theme");
+        }
+        settings.rename_theme("My theme", " Mine ");
+        assert_eq!(settings.theme, "Mine");
+        assert!(settings.has_own_theme());
+
+        settings.delete_theme("Mine");
+        assert_eq!(settings, Settings::default());
     }
 
     #[test]

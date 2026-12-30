@@ -6,8 +6,10 @@ mod controls;
 mod group;
 mod popup;
 mod profile;
+mod schema;
 mod storage;
 mod store;
+mod theme_editor;
 mod themes;
 mod updates;
 

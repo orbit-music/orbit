@@ -12,6 +12,7 @@ use librespot_playback::{
     mixer::Mixer,
     player::{Player as Engine, PlayerEvent, PlayerEventChannel},
 };
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
@@ -47,7 +48,7 @@ pub struct Sound {
     pub even_volume: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SoundQuality {
     Low,

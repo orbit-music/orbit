@@ -26,7 +26,7 @@ use super::{
     profile::Profile,
     storage::{Usage, size, storage_bar},
     store::{self, get, observe_in_view},
-    themes::themes,
+    theme_editor::ThemeEditor,
     updates::{self, Updates, update_button},
 };
 use crate::{
@@ -45,7 +45,8 @@ const SECTIONS_WIDTH: Pixels = px(164.);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Section {
-    Appearance,
+    Theme,
+    Motion,
     Playback,
     Controls,
     General,
@@ -59,7 +60,8 @@ impl Section {
         (
             "Preferences",
             &[
-                Section::Appearance,
+                Section::Theme,
+                Section::Motion,
                 Section::Playback,
                 Section::Controls,
                 Section::General,
@@ -70,7 +72,8 @@ impl Section {
 
     fn label(self) -> &'static str {
         match self {
-            Section::Appearance => "Appearance",
+            Section::Theme => "Theme",
+            Section::Motion => "Motion",
             Section::Playback => "Playback",
             Section::Controls => "Controls",
             Section::General => "General",
@@ -106,6 +109,7 @@ pub fn open(section: Section, account: Entity<Account>, window: &mut Window, cx:
 struct Popup {
     section: Section,
     account: Entity<Account>,
+    theme: Entity<ThemeEditor>,
     profile: Entity<Profile>,
     sensitivity: Entity<SliderState>,
     /// How much room the saved songs take, once that is known.
@@ -147,6 +151,7 @@ impl Popup {
         let mut this = Self {
             section,
             account: account.clone(),
+            theme: cx.new(|cx| ThemeEditor::new(window, cx)),
             profile: cx.new(|cx| Profile::new(account, window, cx)),
             sensitivity,
             saved: None,
@@ -407,7 +412,8 @@ impl Popup {
 
     fn render_section(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         match self.section {
-            Section::Appearance => self.render_appearance(cx).into_any_element(),
+            Section::Theme => self.theme.clone().into_any_element(),
+            Section::Motion => self.render_motion(cx).into_any_element(),
             Section::Playback => self.render_playback(cx).into_any_element(),
             Section::Controls => controls(window, cx).into_any_element(),
             Section::General => self.render_general(cx).into_any_element(),
@@ -416,21 +422,9 @@ impl Popup {
         }
     }
 
-    fn render_appearance(&self, cx: &Context<Self>) -> Div {
+    fn render_motion(&self, cx: &Context<Self>) -> Div {
         let settings = get(cx);
-        let theme = Group::new("Theme").child(themes(settings, cx)).child(row(
-            "Your own theme",
-            "Copies this one into the settings file to edit",
-            Button::new("copy-theme")
-                .secondary()
-                .label("Make a copy")
-                .on_click(|_, _, cx| {
-                    change(cx, Settings::copy_theme);
-                    store::open_file(cx);
-                }),
-            cx,
-        ));
-        let motion = Group::new("Motion")
+        let motion = Group::new("Animations")
             .child(row(
                 "Moving art",
                 "Lets the art on the home page flow",
@@ -463,7 +457,7 @@ impl Popup {
             .when(settings.visualizer, |group| {
                 group.child(self.render_sensitivity(cx))
             });
-        groups().child(theme).child(player).child(motion)
+        groups().child(player).child(motion)
     }
 
     fn render_playback(&self, cx: &Context<Self>) -> Div {
@@ -571,7 +565,7 @@ impl Popup {
             ))
             .child(row(
                 "Settings file",
-                "Changes show up as soon as you save it",
+                "Your editor suggests what to write",
                 Button::new("open-file")
                     .secondary()
                     .label("Open settings.json")
@@ -678,7 +672,7 @@ fn toggle(
         .on_change(move |on, _, cx| change(cx, |settings| set(settings, *on)))
 }
 
-fn choice<T: Copy + PartialEq + 'static, const N: usize>(
+pub(super) fn choice<T: Copy + PartialEq + 'static, const N: usize>(
     options: [(&'static str, T); N],
     chosen: T,
     set: impl Fn(&mut Settings, T) + Copy + 'static,
@@ -693,7 +687,7 @@ fn choice<T: Copy + PartialEq + 'static, const N: usize>(
     }))
 }
 
-fn groups() -> Div {
+pub(super) fn groups() -> Div {
     v_flex().gap(px(28.))
 }
 

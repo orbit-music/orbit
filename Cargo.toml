@@ -51,6 +51,9 @@ features = ["playback"]
 [dependencies.roxmltree]
 version = "0.21"
 
+[dependencies.schemars]
+version = "1"
+
 [dependencies.serde]
 version = "1"
 features = ["derive"]

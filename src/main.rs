@@ -35,9 +35,10 @@ mod youtube;
 const NAME: &str = "Orbit Music";
 
 fn main() {
-    // Problems only, unless RUST_LOG asks for more. GPUI Kit looks for a font that cannot exist on
-    // purpose, to see what a missing one looks like, and the text system warns about it.
-    let filter = env_logger::Env::default().default_filter_or("warn,gpui::text_system=error");
+    // Problems only, unless RUST_LOG asks for more. Fonts are looked for that may not exist or have
+    // no letters, which is fine, but the text systems warn about each.
+    let filter = env_logger::Env::default()
+        .default_filter_or("warn,gpui::text_system=error,gpui_platform_apple::text_system=error");
     env_logger::Builder::from_env(filter).init();
     config::adopt_former_folder();
     app::run();

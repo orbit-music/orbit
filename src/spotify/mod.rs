@@ -23,6 +23,7 @@ mod word_times;
 use std::fmt;
 
 use librespot_core::LoginError;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub use connection::{Connection, YouTubePlayers, connect};
@@ -41,7 +42,7 @@ pub use up_next::{Spot, UpNext};
 pub use word_times::is_wide;
 
 /// Where the audio comes from. What there is to play always comes from Spotify.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum MusicSource {
     Spotify,

@@ -88,7 +88,7 @@ pub fn account_row(
 
     let section = match status {
         Status::SigningIn { .. } | Status::SignedIn(_) => Section::Account,
-        _ => Section::Appearance,
+        _ => Section::Theme,
     };
     let clicked = account.clone();
     let person = match status {

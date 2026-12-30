@@ -1,9 +1,10 @@
 //! The app's look: a [`Palette`] applied to GPUI Kit's theme, so its components and ours share it.
 //!
 //! The themes that come with the app are neutral or lightly tinted, with strong color only where
-//! the music is. People can add their own in settings.json.
+//! the music is. People can make their own.
 
 mod built_in;
+pub mod fonts;
 mod palette;
 
 use gpui_kit::{
@@ -14,9 +15,7 @@ use gpui_kit::{
 };
 
 pub use built_in::{DEFAULT, all as built_in};
-pub use palette::{Appearance, Gradient, Palette};
-
-use palette::Color;
+pub use palette::{Appearance, Color, Gradient, Palette, Part};
 
 use crate::settings;
 
@@ -33,18 +32,25 @@ pub fn liked() -> Hsla {
     LIKED.into()
 }
 
-struct Active(Palette);
+struct Active {
+    palette: Palette,
+    font: String,
+}
 
 impl Global for Active {}
 
-/// Applies the chosen theme and amount of motion, now and whenever they change.
+/// Applies the chosen theme, font and amount of motion, now and whenever they change.
 pub fn init(cx: &mut App) {
-    apply(settings::get(cx).palette(), cx);
+    fonts::init(cx);
+    let settings = settings::get(cx);
+    apply(settings.palette(), settings.font.clone(), cx);
     apply_motion(cx);
     settings::observe(cx, |cx| {
-        let palette = settings::get(cx).palette();
-        if palette != *active(cx) {
-            apply(palette, cx);
+        let settings = settings::get(cx);
+        let (palette, font) = (settings.palette(), settings.font.clone());
+        let active = cx.global::<Active>();
+        if palette != active.palette || font != active.font {
+            apply(palette, font, cx);
         }
         apply_motion(cx);
     });
@@ -52,7 +58,7 @@ pub fn init(cx: &mut App) {
 
 /// The colors on screen, for what GPUI Kit's theme has no place for.
 pub fn active(cx: &App) -> &Palette {
-    &cx.global::<Active>().0
+    &cx.global::<Active>().palette
 }
 
 fn apply_motion(cx: &mut App) {
@@ -64,7 +70,7 @@ fn apply_motion(cx: &mut App) {
     set_reduce_motion_preference(preference, cx);
 }
 
-fn apply(palette: Palette, cx: &mut App) {
+fn apply(palette: Palette, font: String, cx: &mut App) {
     let dark = palette.appearance == Appearance::Dark;
     let mode = if dark {
         ThemeMode::Dark
@@ -73,8 +79,10 @@ fn apply(palette: Palette, cx: &mut App) {
     };
     // As far away from the background as it gets.
     let strongest = Color(if dark { 0xffffff } else { 0x000000 });
+    let family = fonts::family(&font, cx);
     Theme::change(mode, None, cx);
     Theme::update(cx, |theme| {
+        theme.font_family = family;
         theme.radius = px(8.);
         theme.radius_lg = px(12.);
         theme.shadow = false;
@@ -136,5 +144,5 @@ fn apply(palette: Palette, cx: &mut App) {
         colors.scrollbar_thumb = toward_text(0.162);
         colors.scrollbar_thumb_hover = toward_text(0.22);
     });
-    cx.set_global(Active(palette));
+    cx.set_global(Active { palette, font });
 }

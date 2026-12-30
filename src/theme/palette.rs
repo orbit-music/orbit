@@ -1,30 +1,104 @@
+use std::borrow::Cow;
+
 use gpui_kit::{Hsla, Rgba, rgb};
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 
-/// The colors of a theme. Everything else on screen is mixed from these.
-///
-/// In settings.json, colors that are left out are Midnight's.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+// Editors show the comments on everything here that is in settings.json.
+
+/// The colors of a theme. Everything else on screen is mixed from these. Colors that are left out
+/// are those of Midnight.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Palette {
+    /// Whether this is a dark or a light theme, which decides on small details.
     pub appearance: Appearance,
+    /// Behind everything.
     pub background: Color,
     /// The player bar.
     pub surface: Color,
     /// Selected rows, buttons and menus.
     pub raised: Color,
+    /// Titles and names.
     pub text: Color,
+    /// Artists, times and details.
     pub muted_text: Color,
     /// Shows where the keyboard is.
     pub accent: Color,
-    /// From the start of the song to the playhead.
+    /// The progress bar, from the start of the song to where it is.
     pub seek_bar: Gradient,
     /// The art on the home page, from cold to hot.
     pub art: Gradient,
 }
 
+/// One color of a palette.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Background,
+    Surface,
+    Raised,
+    Text,
+    MutedText,
+    Accent,
+    SeekBar(usize),
+    Art(usize),
+}
+
+impl Palette {
+    /// Every part there is. How many depends on the gradients.
+    pub fn parts(&self) -> impl Iterator<Item = Part> + use<> {
+        [
+            Part::Background,
+            Part::Surface,
+            Part::Raised,
+            Part::Text,
+            Part::MutedText,
+            Part::Accent,
+        ]
+        .into_iter()
+        .chain((0..self.seek_bar.0.len()).map(Part::SeekBar))
+        .chain((0..self.art.0.len()).map(Part::Art))
+    }
+
+    /// The color of a part, if there is such a part.
+    pub fn color(&self, part: Part) -> Option<Color> {
+        Some(match part {
+            Part::Background => self.background,
+            Part::Surface => self.surface,
+            Part::Raised => self.raised,
+            Part::Text => self.text,
+            Part::MutedText => self.muted_text,
+            Part::Accent => self.accent,
+            Part::SeekBar(ix) => *self.seek_bar.0.get(ix)?,
+            Part::Art(ix) => *self.art.0.get(ix)?,
+        })
+    }
+
+    pub fn set_color(&mut self, part: Part, color: Color) {
+        let place = match part {
+            Part::Background => &mut self.background,
+            Part::Surface => &mut self.surface,
+            Part::Raised => &mut self.raised,
+            Part::Text => &mut self.text,
+            Part::MutedText => &mut self.muted_text,
+            Part::Accent => &mut self.accent,
+            Part::SeekBar(ix) | Part::Art(ix) => {
+                let gradient = match part {
+                    Part::SeekBar(_) => &mut self.seek_bar,
+                    _ => &mut self.art,
+                };
+                match gradient.0.get_mut(ix) {
+                    Some(place) => place,
+                    None => return,
+                }
+            }
+        };
+        *place = color;
+    }
+}
+
 /// Decides on the details that no color covers, like which way buttons go under the pointer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Appearance {
     Dark,
@@ -49,6 +123,26 @@ impl Color {
     }
 }
 
+impl JsonSchema for Color {
+    fn schema_name() -> Cow<'static, str> {
+        "Color".into()
+    }
+
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        // Editors that know the format show the color next to it.
+        json_schema!({
+            "type": "string",
+            "format": "color-hex",
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "patternErrorMessage": "Write colors like \"#7aa2ff\"",
+        })
+    }
+}
+
 impl TryFrom<String> for Color {
     type Error = String;
 
@@ -64,6 +158,15 @@ impl TryFrom<String> for Color {
 impl From<Color> for String {
     fn from(color: Color) -> Self {
         format!("#{:06x}", color.0)
+    }
+}
+
+/// Leaves out how see-through it is.
+impl From<Hsla> for Color {
+    fn from(color: Hsla) -> Self {
+        let Rgba { r, g, b, .. } = color.into();
+        let [r, g, b] = [r, g, b].map(|part| (part.clamp(0., 1.) * 255.).round() as u32);
+        Self(r << 16 | g << 8 | b)
     }
 }
 
@@ -96,6 +199,24 @@ impl Gradient {
         let ix = place as usize;
         let (from, to) = (self.0[ix], self.0[(ix + 1).min(last)]);
         mix(from.into(), to.into(), place - ix as f32)
+    }
+}
+
+impl JsonSchema for Gradient {
+    fn schema_name() -> Cow<'static, str> {
+        "Gradient".into()
+    }
+
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "type": "array",
+            "items": generator.subschema_for::<Color>(),
+            "minItems": 1,
+        })
     }
 }
 
@@ -132,6 +253,31 @@ mod tests {
         for wrong in ["0a1f78", "#fff", "#+a1f78", "#ééé", "blue"] {
             assert!(color(wrong).is_err(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn colors_survive_the_color_picker() {
+        for color in [0x000000, 0xffffff, 0x7aa2ff, 0x0a1f78, 0x010203].map(Color) {
+            assert_eq!(Color::from(Hsla::from(color)), color);
+        }
+    }
+
+    #[test]
+    fn every_part_can_be_changed_alone() {
+        let palette = Palette::default();
+        for part in palette.parts() {
+            let mut changed = palette.clone();
+            changed.set_color(part, Color(0x123456));
+            for other in palette.parts() {
+                let expected = if other == part {
+                    Some(Color(0x123456))
+                } else {
+                    palette.color(other)
+                };
+                assert_eq!(changed.color(other), expected);
+            }
+        }
+        assert_eq!(palette.color(Part::Art(99)), None);
     }
 
     #[test]

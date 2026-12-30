@@ -1,16 +1,19 @@
 //! Choosing a theme by a glimpse of its colors.
 
+use std::f32::consts::TAU;
+
 use gpui_kit::{
-    App, ClickEvent, ElementId, Hsla, Pixels, SharedString, Window,
+    App, Bounds, ClickEvent, ElementId, Hsla, PathBuilder, Pixels, SharedString, Window,
     base::Button as Pressable,
-    component::{ActiveTheme, h_flex, v_flex},
-    div,
+    canvas,
+    component::{ActiveTheme, Icon, h_flex, v_flex},
+    div, point,
     prelude::*,
     px, transparent_black,
 };
 
 use super::{Settings, change};
-use crate::theme::Palette;
+use crate::{theme::Palette, ui::Glyph};
 
 const PREVIEW_HEIGHT: Pixels = px(68.);
 
@@ -32,13 +35,61 @@ pub fn themes(settings: &Settings, cx: &App) -> impl IntoElement {
         .gap_2()
         .mx(-px(4.))
         .children(cards)
+        .child(new_theme_card(cx).on_click(|_, _, cx| change(cx, Settings::copy_theme)))
+}
+
+/// Starts a theme of the person's own. It also keeps the place for the first one, which would
+/// otherwise push everything below down while they change its colors.
+fn new_theme_card(cx: &App) -> Pressable {
+    let theme = cx.theme();
+    let preview = h_flex()
+        .w_full()
+        .h(PREVIEW_HEIGHT)
+        .justify_center()
+        .relative()
+        .child(dashed_outline(theme.radius, theme.foreground.opacity(0.3)))
+        .child(Icon::new(Glyph::Plus).size(px(18.)));
+    // No theme can have this name, as names are trimmed.
+    card(" new".into(), "New theme".into(), preview, false, cx)
+}
+
+/// Calmer than a dashed border, whose dashes are as short as the border is thin.
+fn dashed_outline(radius: Pixels, color: Hsla) -> impl IntoElement {
+    /// About how long a dash and the gap after it are.
+    const DASH: f32 = 14.;
+    let paint = move |bounds: Bounds<Pixels>, _, window: &mut Window, _: &mut App| {
+        // The middle of the line, which is one pixel thick.
+        let bounds = bounds.inset(px(0.5));
+        let radius = radius - px(0.5);
+        let sides = f32::from(bounds.size.width + bounds.size.height) * 2.;
+        let length = sides - f32::from(radius) * (8. - TAU);
+        // They come out even where the end meets the start.
+        let dash = px(length / (length / DASH).round() / 2.);
+
+        let (left, right) = (bounds.left(), bounds.right());
+        let (top, bottom) = (bounds.top(), bounds.bottom());
+        let mut path = PathBuilder::stroke(px(1.)).dash_array(&[dash, dash]);
+        path.move_to(point(left + radius, top));
+        for (side, corner) in [
+            (point(right - radius, top), point(right, top + radius)),
+            (point(right, bottom - radius), point(right - radius, bottom)),
+            (point(left + radius, bottom), point(left, bottom - radius)),
+            (point(left, top + radius), point(left + radius, top)),
+        ] {
+            path.line_to(side);
+            path.arc_to(point(radius, radius), px(0.), false, true, corner);
+        }
+        if let Ok(path) = path.build() {
+            window.paint_path(path, color);
+        }
+    };
+    canvas(|_, _, _| {}, paint).absolute().inset_0()
 }
 
 /// A theme's name below a glimpse of its colors.
 fn theme_card(name: SharedString, palette: &Palette, chosen: bool, cx: &App) -> Pressable {
     const MARKS: usize = 9;
     let theme = cx.theme();
-    let (outline, quiet, ring) = (theme.foreground, theme.muted_foreground, theme.ring);
     let marks = (0..MARKS).map(|ix| {
         let heat = (ix + 1) as f32 / MARKS as f32;
         let size = px(3. + 7. * heat);
@@ -65,7 +116,19 @@ fn theme_card(name: SharedString, palette: &Palette, chosen: bool, cx: &App) -> 
                 .child(line(52.).bg(Hsla::from(palette.text)))
                 .child(line(34.).bg(Hsla::from(palette.muted_text))),
         );
-    Pressable::new(ElementId::from(name.clone()))
+    card(name.clone().into(), name, preview, chosen, cx)
+}
+
+fn card(
+    id: ElementId,
+    name: SharedString,
+    preview: impl IntoElement,
+    chosen: bool,
+    cx: &App,
+) -> Pressable {
+    let theme = cx.theme();
+    let (outline, quiet, ring) = (theme.foreground, theme.muted_foreground, theme.ring);
+    Pressable::new(id)
         .accessibility_label(name.clone())
         .flex()
         .flex_col()

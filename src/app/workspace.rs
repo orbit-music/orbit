@@ -433,7 +433,7 @@ impl Workspace {
                 this.update_playback(cx, Playback::toggle_mute);
             }))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
-                settings::open(Section::Appearance, this.account.clone(), window, cx);
+                settings::open(Section::Theme, this.account.clone(), window, cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleLyrics, window, cx| {
                 let open = !this.lyrics.read(cx).is_open();

@@ -78,8 +78,8 @@ pub struct LyricsScreen {
     lit: bool,
     verses: Vec<Verse>,
     heights: Vec<f32>,
-    /// The width and size of the letters that the heights are for.
-    measured: Option<(f32, f32)>,
+    /// The width, and the size and font of the letters, that the heights are for.
+    measured: Option<(f32, f32, SharedString)>,
     motion: Motion,
     /// The size of the part with the lyrics.
     view: Size<Pixels>,
@@ -324,11 +324,12 @@ impl LyricsScreen {
     /// Finds out how high each verse is, unless that is known.
     fn measure(&mut self, window: &mut Window) {
         let (letters, width) = (self.letters(), f32::from(self.view.width));
-        if self.measured == Some((width, letters)) {
+        let mut font = window.text_style().font();
+        let measured = Some((width, letters, font.family.clone()));
+        if self.measured == measured {
             return;
         }
-        self.measured = Some((width, letters));
-        let mut font = window.text_style().font();
+        self.measured = measured;
         font.weight = FontWeight::BOLD;
         let room = px((width - INDENT * 2.).max(1.));
         let line_height = letters * LINE_HEIGHT;
