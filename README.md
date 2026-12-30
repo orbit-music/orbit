@@ -6,24 +6,27 @@ A clean, fast desktop music client for Spotify, written in Rust with
 [GPUI](https://gpui.rs).
 
 > [!IMPORTANT]
-> Orbit is not made, approved or supported by Spotify. It uses parts of Spotify that are not
+> Orbit is not made, approved, or supported by Spotify. It uses parts of Spotify that are not
 > officially open to other apps, so it can stop working at any time, and using it may go against
 > Spotify's terms. Playing music needs Spotify Premium, or else
 > [yt-dlp](https://github.com/yt-dlp/yt-dlp), which gets the audio from YouTube and which Orbit
-> offers to download. That goes against YouTube's terms.
+> offers to download.
 
 ## Install
 
 Download Orbit for your system from [Releases](https://github.com/orbit-music/orbit/releases).
 
-- **macOS** (Apple silicon): open the zip, move Orbit to your Applications folder and open it.
-  macOS blocks it the first time, because the app is not signed with an Apple developer
-  certificate. Allow it in System Settings → Privacy & Security.
-- **Windows** (64-bit): unzip it anywhere and open `Orbit.exe`. Windows may warn you about it the
-  first time, because the app is not signed. Choose More info → Run anyway.
-- **Linux** (64-bit Intel and AMD): unpack it and run `./install.sh`, which adds Orbit to your app
-  menu without needing a password. `./install.sh --uninstall` removes it. Staying signed in needs
-  a keyring, such as GNOME Keyring or KWallet.
+- **macOS** (Apple silicon): open the `.dmg` and drag Orbit onto the Applications folder. macOS
+  blocks it the first time, because the app is not signed with an Apple developer certificate.
+  Allow it in System Settings → Privacy & Security.
+- **Windows** (64-bit): run the `.exe`, which needs no administrator. Windows may warn you about it
+  the first time, because the app is not signed. Choose More info → Run anyway.
+- **Debian and Ubuntu** (64-bit Intel and AMD): open the `.deb`, or install it with
+  `sudo apt install ./Orbit-Music-*.deb`. It needs Ubuntu 22.04, Debian 12 or newer.
+- **Other Linux** (64-bit Intel and AMD): make the `.AppImage` executable and open it. Nothing has
+  to be installed.
+
+On Linux, staying signed in needs a keyring, such as GNOME Keyring or KWallet.
 
 ## Settings
 
@@ -45,7 +48,9 @@ cargo run                # try it
 ORBIT_ONBOARDING=1 cargo run  # try the steps for new people again
 cargo test               # run the tests
 scripts/mac-app.sh       # build Orbit.app
-scripts/linux-app.sh     # build the Linux download
+scripts/mac-dmg.sh       # build the .dmg, which needs pipx
+scripts/windows-app.ps1  # build the .exe installer, which needs Inno Setup
+scripts/linux-app.sh     # build the .deb and the AppImage, on Debian or Ubuntu
 ```
 
 To publish a release, change `version` in `Cargo.toml`, commit it, and push a tag with the same

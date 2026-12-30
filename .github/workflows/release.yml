@@ -1,5 +1,5 @@
 # Builds the app for macOS, Windows and Linux when a version tag is pushed, and publishes it as a
-# GitHub release once all three have worked:
+# GitHub release once all three have worked. GitHub adds the source code to it by itself.
 #
 #   git tag v0.1.0
 #   git push origin v0.1.0
@@ -53,11 +53,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libfontconfig-dev libssl-dev libwayland-dev \
-            libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev
-
-      - name: Include Microsoft's runtime in the Windows app
-        if: matrix.name == 'windows'
-        run: echo "RUSTFLAGS=-C target-feature=+crt-static" >> "$GITHUB_ENV"
+            libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            desktop-file-utils
 
       - name: Update Rust
         run: rustup update stable && rustup default stable
@@ -67,26 +64,57 @@ jobs:
 
       - name: Build for macOS
         if: matrix.name == 'mac'
-        run: |
-          scripts/mac-app.sh
-          ditto -c -k --keepParent target/release/Orbit.app Orbit-Music-mac.zip
+        run: scripts/mac-dmg.sh
 
       - name: Build for Windows
         if: matrix.name == 'windows'
-        run: |
-          cargo build --release --locked
-          7z a Orbit-Music-windows.zip ./target/release/Orbit.exe ./LICENSE
+        shell: pwsh
+        run: scripts/windows-app.ps1
 
       - name: Build for Linux
         if: matrix.name == 'linux'
+        run: scripts/linux-app.sh
+
+      # Installs each one like a person would, to see that everything is where it belongs.
+      - name: Try the disk image
+        if: matrix.name == 'mac'
         run: |
-          scripts/linux-app.sh
-          mv target/release/orbit-music-linux.tar.gz Orbit-Music-linux.tar.gz
+          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/image" target/release/Orbit-Music-*.dmg
+          codesign --verify --strict "$RUNNER_TEMP/image/Orbit.app"
+          test "$(readlink "$RUNNER_TEMP/image/Applications")" = /Applications
+          hdiutil detach "$RUNNER_TEMP/image"
+
+      - name: Try the installer
+        if: matrix.name == 'windows'
+        shell: pwsh
+        run: |
+          $setup = Get-Item target\release\Orbit-Music-*-setup.exe
+          $quiet = "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
+          $installing = Start-Process $setup $quiet -Wait -PassThru
+          if ($installing.ExitCode) { throw "The installer ended with $($installing.ExitCode)" }
+          $key = "Software\Microsoft\Windows\CurrentVersion\Uninstall\*"
+          $app = Get-ItemProperty "HKCU:\$key", "HKLM:\$key" | Where-Object DisplayName -eq "Orbit Music"
+          if (-not (Test-Path "$($app.InstallLocation)Orbit.exe")) { throw "Orbit is not installed" }
+          Start-Process "$($app.InstallLocation)unins000.exe" $quiet -Wait
+
+      - name: Try the .deb and the AppImage
+        if: matrix.name == 'linux'
+        run: |
+          sudo apt-get install -y ./target/release/Orbit-Music-*.deb
+          desktop-file-validate /usr/share/applications/com.krixiup.orbit-music.desktop
+          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE"/target/release/Orbit-Music-*.AppImage --appimage-extract >/dev/null)
+          for program in /usr/bin/orbit-music "$RUNNER_TEMP/squashfs-root/usr/bin/orbit-music"; do
+            libraries=$(ldd "$program")
+            if grep "not found" <<< "$libraries"; then
+              echo "::error::$program misses libraries"
+              exit 1
+            fi
+          done
 
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.name }}
-          path: Orbit-Music-*
+          path: target/release/Orbit-Music-*
           if-no-files-found: error
           retention-days: 7
 
@@ -106,5 +134,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          cat > notes.md <<'END'
+          | System | Download |
+          | --- | --- |
+          | **macOS**, Apple silicon | the `.dmg` |
+          | **Windows**, 64-bit | the `.exe` |
+          | **Debian and Ubuntu**, 64-bit | the `.deb` |
+          | **Other Linux**, 64-bit | the `.AppImage` |
+
+          The apps are not signed, so macOS and Windows ask you about them the first time. The
+          [README](https://github.com/orbit-music/orbit#install) says what to do then.
+          END
           gh release create "$GITHUB_REF_NAME" Orbit-Music-* --verify-tag \
-            --title "Orbit Music $GITHUB_REF_NAME" --generate-notes
+            --title "Orbit Music $GITHUB_REF_NAME" --notes-file notes.md --generate-notes
