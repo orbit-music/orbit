@@ -58,8 +58,12 @@ impl Windows {
         let library = cx.new(|_| Library::new());
         cx.observe(&library, |this, library, cx| {
             let songs = library.read(cx).other_liked_songs(cx);
-            this.playback
-                .update(cx, |playback, _| playback.set_liked_songs(songs));
+            let liked = library.read(cx).liked_songs();
+            let likes_nothing = liked.is_some_and(|songs| songs.is_empty());
+            this.playback.update(cx, |playback, _| {
+                playback.set_liked_songs(songs);
+                playback.set_likes_nothing(likes_nothing);
+            });
         })
         .detach();
         let source = settings::get(cx).music_from;

@@ -20,11 +20,12 @@ use super::art::Art;
 use crate::{
     account::{Account, Status},
     library::{
-        CARD_PADDING, CollectionMenu, Library, SongMenu, Tab, card, card_skeleton, columns,
-        head_start, song_cover, song_length, song_like, song_names, song_row, song_skeleton,
-        two_columns,
+        CARD_PADDING, CollectionMenu, Library, OUT_OF_REACH, SongMenu, Tab, card, card_skeleton,
+        columns, head_start, song_cover, song_length, song_like, song_names, song_row,
+        song_skeleton, two_columns,
     },
     player::Playback,
+    search::OpenSearch,
     spotify::{Collection, Kind, Obstacle, Song},
     ui::{Glyph, bone, fade_in, pulse, section_title, text_bone, track_width},
 };
@@ -205,6 +206,26 @@ impl HomePage {
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.account.update(cx, Account::sign_in);
                 }))
+        } else if matches!(status, Status::SigningIn { .. }) {
+            Button::new("home-reopen")
+                .primary()
+                .icon(Icon::new(Glyph::Spotify).with_size(px(18.)))
+                .label("Open Spotify again")
+                .on_click(cx.listener(|this, _, _, cx| this.account.read(cx).reopen_page(cx)))
+        } else if matches!(status, Status::Unavailable) {
+            Button::new("home-try-again")
+                .primary()
+                .icon(Icon::new(Glyph::Refresh).with_size(px(14.)))
+                .label("Try again")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.account.update(cx, Account::restore);
+                }))
+        } else if self.has_nothing_to_play(cx) {
+            Button::new("home-search")
+                .primary()
+                .icon(Icon::new(Glyph::Search).with_size(px(14.)))
+                .label("Find music")
+                .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenSearch), cx))
         } else {
             let playback = self.playback.read(cx);
             let (glyph, label) = match playback.track() {
@@ -268,7 +289,27 @@ impl HomePage {
             )
     }
 
+    /// Whether the person is new to Spotify, too: nothing is on, and they like no songs yet.
+    fn has_nothing_to_play(&self, cx: &App) -> bool {
+        let likes_nothing = self
+            .liked_songs
+            .as_ref()
+            .is_some_and(|songs| songs.is_empty());
+        let playback = self.playback.read(cx);
+        likes_nothing && playback.track().is_none() && !playback.is_starting()
+    }
+
     fn subtitle(&self, cx: &App) -> SharedString {
+        match self.account.read(cx).status() {
+            Status::Unavailable => return OUT_OF_REACH.into(),
+            Status::SigningIn { .. } => {
+                return "Finish in your browser, then come back here.".into();
+            }
+            _ => {}
+        }
+        if self.has_nothing_to_play(cx) {
+            return "Search for something you like to get started.".into();
+        }
         let playback = self.playback.read(cx);
         if let Some(track) = playback.track() {
             let verb = if playback.is_loading() {

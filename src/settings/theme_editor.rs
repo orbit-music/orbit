@@ -42,7 +42,7 @@ const COLORS: [(Part, &str, &str); 6] = [
         "Also whatever is selected",
     ),
     (Part::Text, "Text", "Titles and names"),
-    (Part::MutedText, "Quiet text", "Artists, times and details"),
+    (Part::MutedText, "Quiet text", "Artists, times, and details"),
     (
         Part::Accent,
         "Keyboard outline",

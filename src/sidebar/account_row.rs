@@ -37,14 +37,15 @@ pub fn account_row(
     cx: &App,
 ) -> impl IntoElement + use<> {
     let status = account.read(cx).status();
+    // There is room for about 17 letters next to the settings.
     let (title, detail): (SharedString, SharedString) = match status {
         Status::Loading | Status::Connecting => ("Spotify".into(), "Connecting…".into()),
         Status::SignedOut { problem } => (
             "Sign in".into(),
-            problem.clone().unwrap_or("Connect with Spotify".into()),
+            problem.clone().unwrap_or("Connect Spotify".into()),
         ),
-        Status::SigningIn { .. } => ("Signing in…".into(), "Finish in your browser".into()),
-        Status::Unavailable => ("Can't reach Spotify".into(), "Click to try again".into()),
+        Status::SigningIn { .. } => ("Signing in…".into(), "Finish in browser".into()),
+        Status::Unavailable => ("Not connected".into(), "Click to try again".into()),
         Status::SignedIn(user) if user.premium => (user.handle(), "Spotify".into()),
         Status::SignedIn(user) => (user.handle(), "Spotify Free".into()),
     };

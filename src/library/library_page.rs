@@ -117,7 +117,12 @@ impl LibraryPage {
             return pulse("library-loading", self.render_skeleton(cx)).into_any_element();
         }
         if !library.is_connected() {
-            return message("Sign in with Spotify to see your library", cx).into_any_element();
+            let text = if library.is_out_of_reach() {
+                OUT_OF_REACH
+            } else {
+                "Sign in with Spotify to see your library"
+            };
+            return message(text, cx).into_any_element();
         }
         match shelf {
             // Handled above.
@@ -219,6 +224,9 @@ impl Render for LibraryPage {
             )
     }
 }
+
+/// What pages say without a connection.
+pub const OUT_OF_REACH: &str = "Can't reach Spotify. Check your internet connection.";
 
 /// Says why there is nothing to see, in the middle of the space.
 pub fn message(text: impl Into<SharedString>, cx: &App) -> Div {

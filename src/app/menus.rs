@@ -7,16 +7,29 @@ use crate::{library, lyrics, player, search, settings, sidebar};
 /// The short name, as in the Dock.
 const NAME: &str = "Orbit";
 
-actions!(app, [Quit]);
+actions!(app, [Quit, Hide, HideOthers, ShowAll, Minimize]);
 
 /// Call after the keymap is set up: menu items copy their shortcuts from it.
 pub fn init(cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &Hide, cx| cx.hide());
+    cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+    cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+    cx.on_action(|_: &Minimize, cx| {
+        let window = cx.active_window().or(cx.windows().first().copied());
+        if let Some(window) = window {
+            let _ = window.update(cx, |_, window, _| window.minimize_window());
+        }
+    });
     cx.set_menus([
         Menu::new(NAME).items([
             MenuItem::action("Settings…", settings::OpenSettings),
             MenuItem::separator(),
-            MenuItem::action(format!("Quit {}", NAME), Quit),
+            MenuItem::action(format!("Hide {NAME}"), Hide),
+            MenuItem::action("Hide Others", HideOthers),
+            MenuItem::action("Show All", ShowAll),
+            MenuItem::separator(),
+            MenuItem::action(format!("Quit {NAME}"), Quit),
         ]),
         Menu::new("File").items([MenuItem::action("New Playlist…", library::NewPlaylist)]),
         Menu::new("Playback").items([
@@ -32,5 +45,6 @@ pub fn init(cx: &mut App) {
             MenuItem::action("Show/Hide Queue", player::ToggleQueue),
             MenuItem::action("Show/Hide Sidebar Labels", sidebar::ToggleSidebar),
         ]),
+        Menu::new("Window").items([MenuItem::action("Minimize", Minimize)]),
     ]);
 }

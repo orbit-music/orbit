@@ -45,8 +45,6 @@ enum Wish {
 pub struct Playback {
     /// Present while someone is signed in.
     player: Option<Player>,
-    /// Someone is about to be signed in.
-    connecting: bool,
     /// Why there is no player although someone is signed in.
     obstacle: Option<Obstacle>,
     /// What to play once the setup is done.
@@ -87,6 +85,8 @@ pub struct Playback {
     left: Option<LeftOff>,
     /// The liked songs, if they are not the same as on Spotify.
     liked_songs: Option<Arc<[String]>>,
+    /// The person has no liked songs yet, so there is nothing to begin with.
+    likes_nothing: bool,
     /// Why the music stopped although there was more to play.
     problem: Option<&'static str>,
     /// The song under the pointer, which is prepared if the pointer stays.
@@ -132,7 +132,6 @@ impl Playback {
     pub fn new(habits: Habits, sound: Sound) -> Self {
         Self {
             player: None,
-            connecting: false,
             obstacle: None,
             wish: None,
             asks: false,
@@ -157,6 +156,7 @@ impl Playback {
             username: String::new(),
             left: None,
             liked_songs: None,
+            likes_nothing: false,
             problem: None,
             pointing: None,
             listener: Task::ready(()),
@@ -302,18 +302,6 @@ impl Playback {
         cx.notify();
     }
 
-    /// Says whether a player may be on its way.
-    pub fn set_connecting(&mut self, connecting: bool, cx: &mut Context<Self>) {
-        if self.connecting != connecting {
-            self.connecting = connecting;
-            cx.notify();
-        }
-    }
-
-    pub fn is_connecting(&self) -> bool {
-        self.connecting
-    }
-
     pub fn is_connected(&self) -> bool {
         self.player.is_some()
     }
@@ -321,6 +309,11 @@ impl Playback {
     /// Whether pressing play does something, if only to begin the setup.
     pub fn can_play(&self) -> bool {
         self.is_connected() || self.needs_setup()
+    }
+
+    /// Whether the play button does something: go on, or begin with the liked songs.
+    pub fn can_toggle_play(&self) -> bool {
+        self.needs_setup() || self.is_connected() && (self.track.is_some() || !self.likes_nothing)
     }
 
     /// Whether only a download is missing.
@@ -465,6 +458,9 @@ impl Playback {
 
     /// Pauses or resumes, or starts the liked songs if nothing is playing.
     pub fn toggle_play(&mut self) {
+        if !self.can_toggle_play() {
+            return;
+        }
         let Some(player) = &self.player else {
             return self.wish_for(Wish::Anything);
         };
@@ -483,6 +479,11 @@ impl Playback {
     /// Sets the liked songs, if they are not the same as on Spotify.
     pub fn set_liked_songs(&mut self, songs: Option<Arc<[String]>>) {
         self.liked_songs = songs;
+    }
+
+    /// Says whether it is known that the person has no liked songs.
+    pub fn set_likes_nothing(&mut self, likes_nothing: bool) {
+        self.likes_nothing = likes_nothing;
     }
 
     /// Plays all of these, beginning anywhere if they are shuffled.
@@ -1132,6 +1133,18 @@ mod tests {
         assert_eq!(playback.problem(), Some("why"));
         playback.apply(track("b"));
         assert_eq!(playback.problem(), None);
+    }
+
+    #[test]
+    fn play_does_nothing_without_a_song_or_liked_songs() {
+        let mut playback = after([]);
+        playback.obstacle = Some(Obstacle::NeedsDownloader);
+        playback.set_likes_nothing(true);
+        assert!(playback.can_toggle_play(), "it begins the setup");
+        playback.obstacle = None;
+        assert!(!playback.can_toggle_play());
+        playback.toggle_play();
+        assert!(!playback.is_starting());
     }
 
     #[test]

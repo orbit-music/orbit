@@ -28,6 +28,8 @@ pub struct Library {
     pub(super) source: Option<spotify::Library>,
     /// Someone is about to be signed in.
     connecting: bool,
+    /// Spotify cannot be reached, although someone signed in.
+    out_of_reach: bool,
     /// Begins with the liked songs.
     pub(super) playlists: Shelf,
     /// The songs of playlists that were changed here, by URI, until they are loaded again.
@@ -92,6 +94,7 @@ impl Library {
         Self {
             source: None,
             connecting: false,
+            out_of_reach: false,
             playlists: Shelf::Loading,
             changed: HashMap::new(),
             made_covers: HashSet::new(),
@@ -128,6 +131,18 @@ impl Library {
             self.connecting = connecting;
             cx.notify();
         }
+    }
+
+    /// Says whether Spotify cannot be reached, although someone signed in.
+    pub fn set_out_of_reach(&mut self, out_of_reach: bool, cx: &mut Context<Self>) {
+        if self.out_of_reach != out_of_reach {
+            self.out_of_reach = out_of_reach;
+            cx.notify();
+        }
+    }
+
+    pub fn is_out_of_reach(&self) -> bool {
+        self.out_of_reach
     }
 
     pub fn is_connecting(&self) -> bool {

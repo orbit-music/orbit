@@ -24,7 +24,7 @@ pub enum PictureProblem {
 impl PictureProblem {
     pub fn message(&self) -> &'static str {
         match self {
-            PictureProblem::Unreadable => "Use a JPEG, PNG or WebP image.",
+            PictureProblem::Unreadable => "Use a JPEG, PNG, or WebP image.",
             PictureProblem::TooSmall => "Use an image of at least 300 × 300 pixels.",
         }
     }

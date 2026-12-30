@@ -24,8 +24,10 @@ use crate::{
     ui::picture,
 };
 
-/// A connection lost sooner than this is not restored by itself, which could go on forever.
+/// A connection lost sooner than this is not restored at once, which could go on forever.
 const STABLE_AFTER: Duration = Duration::from_secs(30);
+/// How long to wait before trying to reach Spotify again. It stays with the last one.
+const TRY_AGAIN_AFTER: [u64; 5] = [5, 10, 20, 40, 60];
 
 pub struct Account {
     status: Status,
@@ -35,6 +37,8 @@ pub struct Account {
     library: Entity<Library>,
     /// The sign-in or connection under way. Replacing it cancels it.
     task: Task<()>,
+    /// How often Spotify could not be reached in a row.
+    attempts: usize,
     /// Where the person wants music from, if they chose.
     chosen_source: Option<MusicSource>,
     /// A change of the source under way.
@@ -93,6 +97,7 @@ impl Account {
             playback,
             library,
             task: Task::ready(()),
+            attempts: 0,
             chosen_source,
             switch: Task::ready(()),
             sending: None,
@@ -228,7 +233,7 @@ impl Account {
             }
             Err(error) => {
                 log::error!("Could not read the saved Spotify login: {error}");
-                let _ = this.update(cx, |this, cx| this.set_status(Status::Unavailable, cx));
+                let _ = this.update(cx, |this, cx| this.lose_touch(cx));
             }
         });
     }
@@ -240,7 +245,7 @@ impl Account {
                 Ok(sign_in) => sign_in,
                 Err(error) => {
                     log::error!("Could not start signing in: {error}");
-                    let problem = Some("Couldn't start sign-in");
+                    let problem = Some("Sign-in failed");
                     let _ = this.update(cx, |this, cx| this.set_signed_out(problem, cx));
                     return;
                 }
@@ -441,13 +446,38 @@ impl Account {
     fn fail(&mut self, error: Error, cx: &mut Context<Self>) {
         log::error!("Spotify: {error}");
         match error {
-            Error::Declined => self.set_signed_out(Some("Sign-in was cancelled"), cx),
+            Error::Declined => self.set_signed_out(Some("Sign-in cancelled"), cx),
             Error::TimedOut => self.set_signed_out(Some("Sign-in timed out"), cx),
-            Error::LoginExpired => self.forget(Some("Please sign in again"), cx),
-            Error::NeedsPremium => self.forget(Some("Needs Spotify Premium"), cx),
+            Error::LoginExpired => self.forget(Some("Login has expired"), cx),
+            Error::NeedsPremium => self.forget(Some("Needs Premium"), cx),
             // Not the login's fault, so it stays saved.
-            Error::Unavailable(_) => self.set_status(Status::Unavailable, cx),
+            Error::Unavailable(_) => self.lose_touch(cx),
         }
+    }
+
+    /// Says that Spotify cannot be reached, and tries again by itself until it can.
+    fn lose_touch(&mut self, cx: &mut Context<Self>) {
+        self.set_status(Status::Unavailable, cx);
+        let wait = TRY_AGAIN_AFTER[self.attempts.min(TRY_AGAIN_AFTER.len() - 1)];
+        self.attempts += 1;
+        self.task = cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_secs(wait))
+                .await;
+            // The status stays as it is meanwhile, or the app would flicker with every attempt.
+            let Ok(saved) = this.update(cx, |_, cx| storage::load(cx)) else {
+                return;
+            };
+            match saved.await {
+                Ok(Some(login)) => connect(this, login, cx).await,
+                // Nobody ever finished signing in, so there is nothing to go back to.
+                Ok(None) => {}
+                Err(error) => {
+                    log::error!("Could not read the saved Spotify login: {error}");
+                    let _ = this.update(cx, |this, cx| this.lose_touch(cx));
+                }
+            }
+        });
     }
 
     fn forget(&mut self, problem: Option<&'static str>, cx: &mut Context<Self>) {
@@ -476,8 +506,9 @@ impl Account {
         let connecting = matches!(status, Status::Loading | Status::Connecting);
         self.library
             .update(cx, |library, cx| library.set_connecting(connecting, cx));
-        self.playback
-            .update(cx, |playback, cx| playback.set_connecting(connecting, cx));
+        let out_of_reach = matches!(status, Status::Unavailable);
+        self.library
+            .update(cx, |library, cx| library.set_out_of_reach(out_of_reach, cx));
         self.status = status;
         cx.notify();
     }
@@ -581,9 +612,10 @@ async fn connect(this: WeakEntity<Account>, login: Login, cx: &mut AsyncApp) {
     log::warn!("The connection to Spotify was lost");
     let _ = this.update(cx, |this, cx| {
         if connected.elapsed() > STABLE_AFTER {
+            this.attempts = 0;
             this.restore(cx);
         } else {
-            this.set_status(Status::Unavailable, cx);
+            this.lose_touch(cx);
         }
     });
 }

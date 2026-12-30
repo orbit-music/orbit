@@ -59,11 +59,11 @@ pub fn about(cx: &App) -> impl IntoElement {
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(crate::NAME),
         )
-        .child(
-            div()
-                .text_color(theme.muted_foreground)
-                .child(concat!("Version ", env!("CARGO_PKG_VERSION"))),
-        )
+        .child(div().text_color(theme.muted_foreground).child(concat!(
+            "Version ",
+            env!("CARGO_PKG_VERSION"),
+            " beta"
+        )))
         .child(
             h_flex()
                 .pt_6()

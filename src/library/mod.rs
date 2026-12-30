@@ -31,7 +31,7 @@ pub use artwork::artwork;
 pub use card::{CARD_PADDING, card, card_skeleton, columns};
 pub use collection_page::{Back, CollectionPage};
 pub use edits::Deleted;
-pub use library_page::{LibraryPage, Open, Tab, message, try_again};
+pub use library_page::{LibraryPage, OUT_OF_REACH, Open, Tab, message, try_again};
 pub use like_button::{heart, like_label, song_like, with_effect};
 pub use links::{artist_links, credit_link};
 pub use menus::{Batch, CollectionMenu, Place, SongMenu, clear_queue, playlist_items, unqueue};

@@ -18,9 +18,9 @@ use gpui_kit::{
 
 use crate::{
     library::{
-        CARD_PADDING, CollectionMenu, Library, Open, SongMenu, card, columns, head_start, message,
-        song_album, song_cover, song_length, song_like, song_names, song_row, try_again,
-        two_columns,
+        CARD_PADDING, CollectionMenu, Library, OUT_OF_REACH, Open, SongMenu, card, columns,
+        head_start, message, song_album, song_cover, song_length, song_like, song_names, song_row,
+        try_again, two_columns,
     },
     player::{Playback, observe_song},
     spotify::{Collection, Found},
@@ -112,7 +112,7 @@ impl SearchPage {
         cx: &mut Context<Self>,
     ) -> Self {
         let field = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Songs, artists, albums or playlists")
+            InputState::new(window, cx).placeholder("Songs, artists, albums, or playlists")
         });
         cx.subscribe(&field, |this, field, event, cx| match event {
             InputEvent::Change => {
@@ -245,6 +245,8 @@ impl SearchPage {
         if !self.library.read(cx).is_connected() {
             let text = if self.library.read(cx).is_connecting() {
                 "Connecting to Spotify…"
+            } else if self.library.read(cx).is_out_of_reach() {
+                OUT_OF_REACH
             } else {
                 "Sign in with Spotify to search"
             };

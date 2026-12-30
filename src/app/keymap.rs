@@ -2,7 +2,7 @@
 
 use gpui_kit::{App, KeyBinding, Keystroke, component::kbd::Kbd};
 
-use super::menus::Quit;
+use super::menus::{Hide, HideOthers, Minimize, Quit};
 use crate::{
     library::NewPlaylist,
     lyrics::{CloseLyrics, ToggleLyrics},
@@ -36,8 +36,8 @@ pub fn lyrics() -> String {
     Kbd::format(&keys)
 }
 
-fn bindings() -> [KeyBinding; 12] {
-    [
+fn bindings() -> Vec<KeyBinding> {
+    let mut bindings = vec![
         KeyBinding::new(primary!("q"), Quit, None),
         KeyBinding::new(primary!(","), OpenSettings, Some(WORKSPACE)),
         KeyBinding::new(primary!("f"), OpenSearch, Some(WORKSPACE)),
@@ -51,7 +51,16 @@ fn bindings() -> [KeyBinding; 12] {
         KeyBinding::new(primary!("u"), ToggleQueue, Some(WORKSPACE)),
         KeyBinding::new(primary!("n"), NewPlaylist, Some(WORKSPACE)),
         KeyBinding::new("escape", CloseLyrics, Some(WORKSPACE)),
-    ]
+    ];
+    // Every app has these on macOS, but has to bring them itself.
+    if cfg!(target_os = "macos") {
+        bindings.extend([
+            KeyBinding::new("cmd-h", Hide, None),
+            KeyBinding::new("alt-cmd-h", HideOthers, None),
+            KeyBinding::new("cmd-m", Minimize, None),
+        ]);
+    }
+    bindings
 }
 
 #[cfg(test)]

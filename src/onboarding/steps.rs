@@ -82,7 +82,7 @@ impl Onboarding {
                 "Pick the colors you like.",
                 div().child(themes(settings::get(cx), cx)),
             ),
-            Step::Saving => ("For likes, playlists and your profile.", render_saving(cx)),
+            Step::Saving => ("For likes, playlists, and your profile.", render_saving(cx)),
         };
         let theme = cx.theme();
         let (here, elsewhere) = (theme.foreground, theme.secondary_active);

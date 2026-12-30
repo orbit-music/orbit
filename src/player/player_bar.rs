@@ -164,15 +164,8 @@ impl PlayerBar {
             Some(track) if playback.is_loading() => (track.title.clone(), "Loading…".into()),
             Some(track) => (track.title.clone(), track.artist.clone()),
             None if playback.is_starting() => ("Starting…".into(), "Getting your music".into()),
-            None if playback.is_connected() => (
-                "Nothing playing".into(),
-                playback
-                    .problem()
-                    .unwrap_or("Press play for your liked songs")
-                    .into(),
-            ),
-            None if playback.is_connecting() => {
-                ("Nothing playing".into(), "Connecting to Spotify…".into())
+            None if let Some(problem) = playback.problem() => {
+                ("Couldn't play the music".into(), problem.into())
             }
             None if let Some(share) = playback.preparing().filter(|_| needs_setup) => {
                 let detail = match (share * 100.) as u32 {
@@ -182,17 +175,16 @@ impl PlayerBar {
                 };
                 ("Getting ready to play".into(), detail)
             }
-            None => (
-                if needs_setup {
-                    "Almost ready".into()
-                } else {
-                    "Nothing playing".into()
-                },
-                playback
-                    .obstacle()
-                    .map_or("Sign in with Spotify to play music", Obstacle::explanation)
-                    .into(),
+            None if needs_setup => (
+                "Almost ready".into(),
+                Obstacle::NeedsDownloader.explanation().into(),
             ),
+            None if playback.obstacle() == Some(Obstacle::NeedsPremium) => (
+                "Spotify needs Premium to play".into(),
+                "You can use YouTube instead".into(),
+            ),
+            // Other pages say how to begin. Only the place for the cover is left.
+            None => return h_flex().flex_1().min_w_0().child(cover(None, cx)),
         };
         let song = self.song.as_ref().and_then(|(_, song)| song.as_ref());
         // Anything else it says there is more important than who made the song.
@@ -228,13 +220,15 @@ impl PlayerBar {
                             .child(detail),
                     ),
             )
-            .child(
-                h_flex()
-                    .flex_none()
-                    .gap_1()
-                    .child(self.render_like(cx))
-                    .child(self.render_add(cx)),
-            )
+            .when(playback.track().is_some(), |this| {
+                this.child(
+                    h_flex()
+                        .flex_none()
+                        .gap_1()
+                        .child(self.render_like(cx))
+                        .child(self.render_add(cx)),
+                )
+            })
     }
 
     /// Likes the current song, once it is known whether it is liked already.
@@ -280,10 +274,12 @@ impl PlayerBar {
         let playback = self.playback.read(cx);
         let (play_glyph, play_label) = if playback.is_playing() {
             (Glyph::Pause, "Pause")
+        } else if playback.track().is_none() && playback.can_toggle_play() {
+            (Glyph::Play, "Play your liked songs")
         } else {
             (Glyph::Play, "Play")
         };
-        let (can_play, has_track) = (playback.can_play(), playback.track().is_some());
+        let (can_play, has_track) = (playback.can_toggle_play(), playback.track().is_some());
         let repeat = playback.repeat();
         let (repeat_glyph, repeat_label) = match repeat {
             Repeat::Off => (Glyph::Repeat, "Repeat: off"),
@@ -390,6 +386,8 @@ impl PlayerBar {
                     .mr_2()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
+                    // Keeps its place, so that the volume doesn't move.
+                    .when(playback.track().is_none(), |this| this.invisible())
                     .child(time),
             )
             .child(
@@ -449,7 +447,7 @@ impl Render for PlayerBar {
     }
 }
 
-/// The track's cover art, or a note where it would be.
+/// The track's cover art, or something quiet where it would be.
 fn cover(track: Option<&Track>, cx: &App) -> Div {
     let frame = cover_frame(cx);
     match track.and_then(|track| track.cover.clone()) {
@@ -460,9 +458,12 @@ fn cover(track: Option<&Track>, cx: &App) -> Div {
                 .object_fit(ObjectFit::Cover),
         ),
         None => frame.child(
-            Icon::new(Glyph::AudioLines)
-                .size(px(18.))
-                .text_color(cx.theme().muted_foreground),
+            Icon::new(match track {
+                Some(_) => Glyph::AudioLines,
+                None => Glyph::Logo,
+            })
+            .size(px(if track.is_some() { 18. } else { 22. }))
+            .text_color(cx.theme().muted_foreground),
         ),
     }
 }
