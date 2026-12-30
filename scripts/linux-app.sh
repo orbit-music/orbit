@@ -16,7 +16,9 @@ deb=$work/deb
 install -Dm 755 "$out/Orbit" "$deb/usr/bin/orbit-music"
 install -Dm 644 assets/linux/$id.desktop "$deb/usr/share/applications/$id.desktop"
 install -Dm 644 assets/linux/icon.png "$deb/usr/share/icons/hicolor/512x512/apps/$id.png"
-install -Dm 644 LICENSE "$deb/usr/share/doc/orbit-music/copyright"
+mkdir -p "$deb/usr/share/doc/orbit-music"
+{ printf 'Copyright (C) 2026 Krixiup\n\n'; cat LICENSE; } > "$deb/usr/share/doc/orbit-music/copyright"
+chmod 644 "$deb/usr/share/doc/orbit-music/copyright"
 strip "$deb/usr/bin/orbit-music"
 # Looks up which packages have the libraries it uses, and wants a source package around it.
 mkdir "$work/debian"

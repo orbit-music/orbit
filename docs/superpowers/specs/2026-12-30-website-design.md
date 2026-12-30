@@ -61,7 +61,7 @@ the top of the page, and moves along as you scroll. Everything below it stays qu
    GPUI and Lucide.
 7. **Download, once more.** The same button for people who read to the end, and what to do when macOS
    or Windows warns that the app is not signed.
-8. **Bottom.** Links, the MIT license, and: "Orbit is not made, approved, or supported by Spotify."
+8. **Bottom.** Links, the GPL-3.0 license, and: "Orbit is not made, approved, or supported by Spotify."
 
 The look is "B: Comet", chosen by krixiup from three: centered, the typeface Outfit, and a comet of
 dots that circles the app window, behind and in front of it. In front of the window it is fainter.

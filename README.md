@@ -79,4 +79,7 @@ Orbit plays music with [our fork](https://github.com/orbit-music/orbit-librespot
 [librespot](https://github.com/librespot-org/librespot). Most icons are from
 [Lucide](https://lucide.dev).
 
-Orbit is under the [MIT license](LICENSE). Spotify is a trademark of Spotify AB.
+Copyright (C) 2026 Krixiup. Orbit is under the [GPL-3.0 license](LICENSE): you can use, change and
+share it, as long as what you share stays open source under the same license.
+
+Spotify is a trademark of Spotify AB.

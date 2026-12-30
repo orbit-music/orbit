@@ -2,7 +2,7 @@
 name = "orbit-website"
 version = "0.1.0"
 edition = "2024"
-license = "MIT"
+license = "GPL-3.0-only"
 publish = false
 
 # The tests are in tests/. The app's list of themes brings its own, which need GPUI.
