@@ -9,7 +9,10 @@ use gpui_kit::{
     px, rgb,
 };
 
-use crate::ui::{Brand, Glyph};
+use crate::{
+    theme,
+    ui::{Brand, Glyph},
+};
 
 const MAKER: &str = "@krixiup";
 const MAKER_PAGE: &str = "https://github.com/krixiup";
@@ -69,7 +72,7 @@ pub fn about(cx: &App) -> impl IntoElement {
                 .child(
                     Icon::new(Glyph::HeartFilled)
                         .size(px(14.))
-                        .text_color(theme.danger),
+                        .text_color(theme::liked()),
                 )
                 .child("by")
                 .child(maker(cx)),

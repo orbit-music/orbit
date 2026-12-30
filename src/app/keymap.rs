@@ -1,6 +1,6 @@
 //! Every keyboard shortcut in the app.
 
-use gpui_kit::{App, KeyBinding};
+use gpui_kit::{App, KeyBinding, Keystroke, component::kbd::Kbd};
 
 use super::menus::Quit;
 use crate::{
@@ -30,6 +30,12 @@ pub fn init(cx: &mut App) {
     cx.bind_keys(bindings());
 }
 
+/// How to write the shortcut for the lyrics.
+pub fn lyrics() -> String {
+    let keys = Keystroke::parse(primary!("l")).expect("the shortcut is valid");
+    Kbd::format(&keys)
+}
+
 fn bindings() -> [KeyBinding; 12] {
     [
         KeyBinding::new(primary!("q"), Quit, None),
@@ -54,5 +60,6 @@ mod tests {
     fn every_shortcut_is_valid() {
         // GPUI panics on a shortcut it cannot parse.
         super::bindings();
+        assert!(super::lyrics().ends_with('L'));
     }
 }

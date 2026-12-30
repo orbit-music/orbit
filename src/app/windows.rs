@@ -11,7 +11,7 @@ use crate::{
     library::Library,
     onboarding::{Onboarding, Stage},
     player::{Keeper, Playback},
-    settings,
+    settings, youtube,
 };
 
 const WELCOME_SIZE: Size<Pixels> = size(px(680.), px(480.));
@@ -45,7 +45,9 @@ impl Windows {
     fn new(cx: &mut Context<Self>) -> Self {
         let sound = settings::get(cx).sound();
         let playback = cx.new(|_| Playback::new(Memory::load().listening, sound));
+        youtube::set_limit(settings::get(cx).saved_songs_gb);
         settings::observe_in_view(cx, |this, cx| {
+            youtube::set_limit(settings::get(cx).saved_songs_gb);
             let source = settings::get(cx).music_from;
             this.account
                 .update(cx, |account, cx| account.choose_source(source, cx));

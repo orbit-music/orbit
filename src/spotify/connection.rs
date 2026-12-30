@@ -9,7 +9,7 @@ use librespot_core::{
 };
 use librespot_playback::{
     config::PlayerConfig,
-    mixer::{self, Mixer, MixerConfig},
+    mixer::{self, Mixer, MixerConfig, NoOpVolume},
 };
 use serde::Deserialize;
 use tokio::{sync::oneshot, time::timeout};
@@ -61,6 +61,7 @@ impl YouTubePlayers {
         if !youtube::is_available() {
             return Ok(Err(Obstacle::NeedsDownloader));
         }
+        tokio::spawn(youtube::keep_up_to_date());
         let mixer = open_mixer(volume)?;
         let (player, events) = DirectPlayer::new(self.session.clone(), self.library.clone(), mixer);
         Ok(Ok((Player::Direct(player), events)))
@@ -155,7 +156,7 @@ async fn start_player(
     volume: f32,
 ) -> Result<(Player, Events), Error> {
     let mixer = open_mixer(volume)?;
-    let (meter, line) = (Meter::default(), Line::default());
+    let (meter, line) = (Meter::default(), Line::new(mixer.get_soft_volume()));
     let engine = librespot_playback::player::Player::new(
         PlayerConfig {
             bitrate: sound.quality.into(),
@@ -163,10 +164,11 @@ async fn start_player(
             ..Default::default()
         },
         session.clone(),
-        mixer.get_soft_volume(),
+        // The line applies it instead, as the player is half a second ahead of what is heard.
+        Box::new(NoOpVolume),
         {
-            let (line, meter, volume) = (line.clone(), meter.clone(), mixer.get_soft_volume());
-            move || Box::new(Output::new(line, meter, volume))
+            let (line, meter) = (line.clone(), meter.clone());
+            move || Box::new(Output::new(line, meter))
         },
     );
     let events = player::events(engine.get_player_event_channel(), session.clone(), line);

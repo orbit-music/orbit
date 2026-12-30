@@ -1,7 +1,6 @@
 use gpui_kit::{
-    Anchor, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Hsla, Pixels,
-    SharedString, Window,
-    base::Button as Pressable,
+    Anchor, AnyElement, App, ClickEvent, Context, Div, Entity, Pixels, SharedString, Task, Window,
+    base::{Button as Pressable, Transition, transition},
     component::{
         ActiveTheme, Disableable, Icon, Selectable, Side, Sizable, WindowExt,
         button::{Button, ButtonVariants},
@@ -15,52 +14,65 @@ use gpui_kit::{
     },
     div,
     prelude::*,
-    px, rgb, transparent_black,
+    px, rgb,
 };
 
 use super::{
     Settings, StartPage,
     about::about,
     change,
+    controls::controls,
+    group::{Group, group_title, row},
     profile::Profile,
-    store::{self, LyricsStyle, get, observe_in_view},
+    storage::{Usage, size, storage_bar},
+    store::{self, get, observe_in_view},
+    themes::themes,
+    updates::{self, Updates, update_button},
 };
 use crate::{
     account::Account,
     local::{self, Local},
+    player::SetupPanel,
     spotify::{MusicSource, Obstacle, SoundQuality},
-    theme::Palette,
-    ui::{Brand, Glyph, Warning},
+    ui::{Brand, Glyph, Warning, loading_ring},
+    youtube::{self, SavedSongs},
 };
 
 const WIDTH: Pixels = px(700.);
 /// The same for every section, so the popup does not jump. Fits the smallest window.
 const HEIGHT: Pixels = px(360.);
-const SECTIONS_WIDTH: Pixels = px(136.);
-const PREVIEW_HEIGHT: Pixels = px(68.);
+const SECTIONS_WIDTH: Pixels = px(164.);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Section {
     Appearance,
     Playback,
+    Controls,
     General,
     Account,
     About,
 }
 
 impl Section {
-    const ALL: [Section; 5] = [
-        Section::Appearance,
-        Section::Playback,
-        Section::General,
-        Section::Account,
-        Section::About,
+    /// In groups, each with a title.
+    const ALL: [(&'static str, &'static [Section]); 2] = [
+        (
+            "Preferences",
+            &[
+                Section::Appearance,
+                Section::Playback,
+                Section::Controls,
+                Section::General,
+            ],
+        ),
+        ("Account and app", &[Section::Account, Section::About]),
     ];
 
     fn label(self) -> &'static str {
         match self {
             Section::Appearance => "Appearance",
             Section::Playback => "Playback",
+            Section::Controls => "Controls",
             Section::General => "General",
             Section::Account => "Account",
             Section::About => "About",
@@ -76,7 +88,7 @@ pub fn open(section: Section, account: Entity<Account>, window: &mut Window, cx:
     window.open_dialog(cx, move |dialog, _, cx| {
         let on_enter = popup.clone();
         dialog
-            .title("Settings")
+            .title(div().text_xl().child("Settings"))
             .w(WIDTH)
             .centered()
             .p_6()
@@ -96,6 +108,14 @@ struct Popup {
     account: Entity<Account>,
     profile: Entity<Profile>,
     sensitivity: Entity<SliderState>,
+    /// How much room the saved songs take, once that is known.
+    saved: Option<SavedSongs>,
+    /// The most they may take, as it was when that was measured.
+    limit: u32,
+    measuring: Task<()>,
+    /// How much of the bar they fill right now.
+    shares: [f32; 2],
+    updates: Updates,
 }
 
 impl Popup {
@@ -105,7 +125,12 @@ impl Popup {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        observe_in_view(cx, |_, cx| cx.notify());
+        observe_in_view(cx, |this, cx| {
+            if this.limit != get(cx).saved_songs_gb {
+                this.measure(cx);
+            }
+            cx.notify();
+        });
         cx.observe(&account, |_, _, cx| cx.notify()).detach();
         let sensitivity = cx.new(|_| SliderState::new().max(100.).step(5.));
         cx.subscribe(&sensitivity, |_, _, event, cx| match event {
@@ -119,12 +144,94 @@ impl Popup {
             }
         })
         .detach();
-        Self {
+        let mut this = Self {
             section,
             account: account.clone(),
             profile: cx.new(|cx| Profile::new(account, window, cx)),
             sensitivity,
+            saved: None,
+            limit: get(cx).saved_songs_gb,
+            measuring: Task::ready(()),
+            shares: [0.; 2],
+            updates: Updates::Unknown,
+        };
+        this.measure(cx);
+        this
+    }
+
+    /// Finds out how much room the saved songs take, without those that are too many.
+    fn measure(&mut self, cx: &mut Context<Self>) {
+        self.limit = get(cx).saved_songs_gb;
+        let limit = self.limit;
+        self.look_at_songs(move || youtube::keep_saved(limit), cx);
+    }
+
+    fn look_at_songs(
+        &mut self,
+        look: impl FnOnce() -> std::io::Result<SavedSongs> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let saved = cx.background_spawn(async move { look() });
+        self.measuring = cx.spawn(async move |this, cx| match saved.await {
+            Ok(saved) => {
+                let _ = this.update(cx, |this, cx| {
+                    this.saved = Some(saved);
+                    cx.notify();
+                });
+            }
+            Err(error) => log::error!("Could not look at the saved songs: {error}"),
+        });
+    }
+
+    /// What the saved songs take up. The liked ones are those liked by now.
+    fn usage(&self, cx: &App) -> Usage {
+        let account = self.account.read(cx);
+        let songs = self.saved.iter().flat_map(|saved| &saved.songs);
+        let (mut liked, mut other) = (0, 0);
+        for (id, bytes) in songs {
+            if account.likes(id, cx) {
+                liked += bytes;
+            } else {
+                other += bytes;
+            }
         }
+        Usage::new(liked, other, get(cx).saved_songs_gb)
+    }
+
+    /// Lets the bar fill and empty smoothly.
+    fn follow_usage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let [liked, other] = self.usage(cx).shares();
+        let motion = &cx.theme().motion;
+        let slide = Transition::new(motion.duration_slow).easing(motion.easing_move.clone());
+        self.shares = [
+            transition("liked-share", liked, slide.clone(), window, cx),
+            transition("other-share", other, slide, window, cx),
+        ];
+    }
+
+    fn render_saved_songs(&self, cx: &Context<Self>) -> impl IntoElement {
+        let usage = self.usage(cx);
+        let count = self.saved.as_ref().map(|saved| saved.songs.len());
+        let detail = match count {
+            None => "Looking…".to_owned(),
+            Some(0) => "YouTube songs you play are kept to start at once".to_owned(),
+            Some(count) => {
+                let songs = if count == 1 { "song" } else { "songs" };
+                let (used, limit) = (size(usage.used()), size(usage.limit));
+                format!("{count} YouTube {songs}, {used} of {limit} used")
+            }
+        };
+        let clear = Button::new("clear-songs")
+            .danger()
+            .label("Clear")
+            .disabled(count.unwrap_or_default() == 0)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.look_at_songs(youtube::clear_saved, cx);
+            }));
+        v_flex()
+            .gap_3()
+            .child(row("Saved songs", detail, clear, cx))
+            .child(storage_bar(usage, self.shares, cx))
     }
 
     /// Everything but the profile is saved as soon as it changes.
@@ -137,34 +244,30 @@ impl Popup {
     fn render_sections(&self, cx: &Context<Self>) -> Div {
         let theme = cx.theme();
         let (raised, text) = (theme.secondary, theme.foreground);
+        let button = |section: Section| {
+            let selected = self.section == section;
+            side_button(section.label(), section.label(), cx)
+                .when(selected, |this| this.bg(raised).text_color(text))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.section = section;
+                    cx.notify();
+                }))
+                .child(section.label())
+        };
+        let groups = Section::ALL.map(|(title, sections)| {
+            v_flex()
+                .gap(px(2.))
+                .child(group_title(title, cx).px(px(10.)).pb_1())
+                .children(sections.iter().copied().map(button))
+        });
         v_flex()
             .flex_none()
             .w(SECTIONS_WIDTH)
-            .gap_1()
+            .gap_4()
             // The labels line up with the title.
             .ml(-px(10.))
-            .children(Section::ALL.map(|section| {
-                let selected = self.section == section;
-                Pressable::new(section.label())
-                    .accessibility_label(section.label())
-                    .flex()
-                    .justify_start()
-                    .w_full()
-                    .h(px(32.))
-                    .px(px(10.))
-                    .rounded(theme.radius)
-                    .text_sm()
-                    .line_height(px(20.))
-                    .text_color(theme.muted_foreground)
-                    .when(selected, |this| this.bg(raised).text_color(text))
-                    .hover(move |style| style.text_color(text))
-                    .focus_visible(move |style| style.bg(raised).text_color(text))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.section = section;
-                        cx.notify();
-                    }))
-                    .child(section.label())
-            }))
+            .children(groups)
+            .child(update_button(&self.updates, cx.listener(Self::look_for_updates), cx).mt_auto())
     }
 
     fn render_music_source(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -172,7 +275,7 @@ impl Popup {
         let source = account.source();
         let detail = match (account.obstacle(cx), source) {
             (Some(Obstacle::NeedsPremium), _) => "Needs a Premium account. YouTube works without",
-            (Some(Obstacle::NeedsDownloader), _) => "Needs yt-dlp to be installed",
+            (Some(Obstacle::NeedsDownloader), _) => "Can't play yet. Finish the setup below",
             (None, MusicSource::Spotify) => "Songs play straight from Spotify",
             (None, MusicSource::YouTube) => "Finds your Spotify songs on YouTube",
         };
@@ -199,6 +302,29 @@ impl Popup {
                     })
             });
         row("Play music from", detail, picker, cx)
+    }
+
+    fn render_downloader(&self, version: &str, cx: &Context<Self>) -> AnyElement {
+        let account = self.account.clone();
+        let remove = Button::new("remove-downloader")
+            .danger()
+            .label("Remove")
+            .on_click(move |_, window, cx| {
+                let account = account.clone();
+                Warning {
+                    title: "Remove yt-dlp?".into(),
+                    detail: "Songs from YouTube only play with it. You can download it again at \
+                             any time."
+                        .into(),
+                    action: "Remove",
+                    harmful: true,
+                }
+                .open(window, cx, move |_, cx| {
+                    account.update(cx, Account::remove_setup);
+                });
+            });
+        let detail = format!("Uses yt-dlp {version}, which updates itself");
+        row("Playing from YouTube", detail, remove, cx).into_any_element()
     }
 
     /// The slider follows the settings, which may also change in their file.
@@ -234,8 +360,8 @@ impl Popup {
         let is_sending = self.account.read(cx).is_sending();
         let account = self.account.clone();
         let forget = Button::new("forget-local")
-            .ghost()
-            .label("Undo all…")
+            .danger()
+            .label("Undo all")
             .disabled(is_sending)
             .on_click(move |_, window, cx| {
                 let account = account.clone();
@@ -252,11 +378,13 @@ impl Popup {
                 });
             });
         let account = self.account.clone();
-        let send = Button::new("send-local")
-            .secondary()
-            .label("Send to Spotify…")
-            .loading(is_sending)
-            .disabled(is_sending)
+        let send = brand(MusicSource::Spotify)
+            .button(cx)
+            .label("Send to Spotify")
+            .when(is_sending, |this| {
+                let color = rgb(brand(MusicSource::Spotify).text).into();
+                this.icon(loading_ring("sending", color, cx)).loading(true)
+            })
             .on_click(move |_, window, cx| {
                 let account = account.clone();
                 Warning {
@@ -277,153 +405,203 @@ impl Popup {
         )
     }
 
-    fn render_section(&self, cx: &Context<Self>) -> AnyElement {
-        let settings = get(cx);
-        let section = v_flex().gap_5();
+    fn render_section(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         match self.section {
-            Section::Appearance => section
-                .child(themes(settings, cx))
-                .child(row(
-                    "Your own theme",
-                    "Copies this one into the settings file to edit",
-                    Button::new("copy-theme")
-                        .secondary()
-                        .label("Make a copy")
-                        .on_click(|_, _, cx| {
-                            change(cx, Settings::copy_theme);
-                            store::open_file(cx);
-                        }),
-                    cx,
-                ))
-                .child(row(
-                    "Moving art",
-                    "Lets the art on the home page flow",
-                    toggle("Moving art", settings.moving_art, |settings, on| {
-                        settings.moving_art = on;
-                    }),
-                    cx,
-                ))
-                .child(row(
-                    "Visualizer",
-                    if cx.reduce_motion() {
-                        "Stays still while motion is reduced"
-                    } else {
-                        "Moves the progress bar to the music"
-                    },
-                    toggle("Visualizer", settings.visualizer, |settings, on| {
-                        settings.visualizer = on;
-                    }),
-                    cx,
-                ))
-                .when(settings.visualizer, |section| {
-                    section.child(self.render_sensitivity(cx))
-                })
-                .child(row(
-                    "Lyrics screen",
-                    match settings.lyrics_style {
-                        LyricsStyle::Default => "Lines that follow the music",
-                        LyricsStyle::Orbit => "Words that circle the cover in space",
-                    },
-                    choice(
-                        [
-                            ("Default", LyricsStyle::Default),
-                            ("Orbit", LyricsStyle::Orbit),
-                        ],
-                        settings.lyrics_style,
-                        |settings, style| settings.lyrics_style = style,
-                    ),
-                    cx,
-                ))
-                .child(row(
-                    "Reduce motion",
-                    "Turns off all animations",
-                    toggle("Reduce motion", settings.reduce_motion, |settings, on| {
-                        settings.reduce_motion = on;
-                    }),
-                    cx,
-                )),
-            Section::Playback => section
-                .child(self.render_music_source(cx))
-                // YouTube has one quality, and says nothing about how loud songs are.
-                .when(
-                    self.account.read(cx).source() == MusicSource::Spotify,
-                    |section| {
-                        section
-                            .child(row(
-                                "Sound quality",
-                                "Lower uses less data. Starts with the next song",
-                                choice(
-                                    [
-                                        ("Low", SoundQuality::Low),
-                                        ("Normal", SoundQuality::Normal),
-                                        ("High", SoundQuality::High),
-                                    ],
-                                    settings.sound_quality,
-                                    |settings, quality| settings.sound_quality = quality,
-                                ),
-                                cx,
-                            ))
-                            .child(row(
-                                "Even volume",
-                                "Plays quiet and loud songs equally loud",
-                                toggle("Even volume", settings.even_volume, |settings, on| {
-                                    settings.even_volume = on;
-                                }),
-                                cx,
-                            ))
-                    },
-                ),
-            Section::General => section
-                .child(row(
-                    "Start on",
-                    "The page you see when the app opens",
-                    choice(
-                        [
-                            ("Home", StartPage::Home),
-                            ("Search", StartPage::Search),
-                            ("Library", StartPage::Library),
-                        ],
-                        settings.start_page,
-                        |settings, page| settings.start_page = page,
-                    ),
-                    cx,
-                ))
-                .child(row(
-                    "Save to Spotify",
-                    if settings.save_to_spotify {
-                        "Your likes, playlists and profile are on all your devices"
-                    } else {
-                        "New likes, playlists and profile changes stay in Orbit"
-                    },
-                    toggle(
-                        "Save to Spotify",
-                        settings.save_to_spotify,
-                        |settings, on| settings.save_to_spotify = on,
-                    ),
-                    cx,
-                ))
-                .when(!local::get(cx).is_empty(), |section| {
-                    section.child(self.render_local_changes(cx))
-                })
-                .child(row(
-                    "Settings file",
-                    "Changes show up as soon as you save it",
-                    Button::new("open-file")
-                        .secondary()
-                        .label("Open settings.json")
-                        .on_click(|_, _, cx| store::open_file(cx)),
-                    cx,
-                )),
-            Section::Account => section.child(self.profile.clone()),
-            Section::About => section.child(about(cx)),
+            Section::Appearance => self.render_appearance(cx).into_any_element(),
+            Section::Playback => self.render_playback(cx).into_any_element(),
+            Section::Controls => controls(window, cx).into_any_element(),
+            Section::General => self.render_general(cx).into_any_element(),
+            Section::Account => self.profile.clone().into_any_element(),
+            Section::About => about(cx).into_any_element(),
         }
-        .into_any_element()
+    }
+
+    fn render_appearance(&self, cx: &Context<Self>) -> Div {
+        let settings = get(cx);
+        let theme = Group::new("Theme").child(themes(settings, cx)).child(row(
+            "Your own theme",
+            "Copies this one into the settings file to edit",
+            Button::new("copy-theme")
+                .secondary()
+                .label("Make a copy")
+                .on_click(|_, _, cx| {
+                    change(cx, Settings::copy_theme);
+                    store::open_file(cx);
+                }),
+            cx,
+        ));
+        let motion = Group::new("Motion")
+            .child(row(
+                "Moving art",
+                "Lets the art on the home page flow",
+                toggle("Moving art", settings.moving_art, |settings, on| {
+                    settings.moving_art = on;
+                }),
+                cx,
+            ))
+            .child(row(
+                "Reduce motion",
+                "Turns off all animations",
+                toggle("Reduce motion", settings.reduce_motion, |settings, on| {
+                    settings.reduce_motion = on;
+                }),
+                cx,
+            ));
+        let player = Group::new("Player")
+            .child(row(
+                "Visualizer",
+                if cx.reduce_motion() {
+                    "Stays still while motion is reduced"
+                } else {
+                    "Moves the progress bar to the music"
+                },
+                toggle("Visualizer", settings.visualizer, |settings, on| {
+                    settings.visualizer = on;
+                }),
+                cx,
+            ))
+            .when(settings.visualizer, |group| {
+                group.child(self.render_sensitivity(cx))
+            });
+        groups().child(theme).child(player).child(motion)
+    }
+
+    fn render_playback(&self, cx: &Context<Self>) -> Div {
+        let settings = get(cx);
+        let source = self.account.read(cx).source();
+        let obstacle = self.account.read(cx).obstacle(cx);
+        let needs_setup = obstacle == Some(Obstacle::NeedsDownloader);
+        let installed = youtube::installed().filter(|_| !needs_setup);
+        let music = Group::new("Music")
+            .child(self.render_music_source(cx))
+            .when(needs_setup, |group| {
+                group.child(SetupPanel::new(&self.account))
+            })
+            .when_some(installed, |group, installed| {
+                group.child(self.render_downloader(&installed.version, cx))
+            })
+            .child(row(
+                "Pick up where you left off",
+                "Opens with your last song, ready to play",
+                toggle(
+                    "Pick up where you left off",
+                    settings.pick_up_where_left_off,
+                    |settings, on| settings.pick_up_where_left_off = on,
+                ),
+                cx,
+            ));
+        // YouTube has one quality, and says nothing about how loud songs are.
+        let sound = (source == MusicSource::Spotify).then(|| {
+            Group::new("Sound")
+                .child(row(
+                    "Sound quality",
+                    "Changes with the next song",
+                    choice(
+                        [
+                            ("Low", SoundQuality::Low),
+                            ("Normal", SoundQuality::Normal),
+                            ("High", SoundQuality::High),
+                        ],
+                        settings.sound_quality,
+                        |settings, quality| settings.sound_quality = quality,
+                    ),
+                    cx,
+                ))
+                .child(row(
+                    "Even volume",
+                    "Plays quiet and loud songs equally loud",
+                    toggle("Even volume", settings.even_volume, |settings, on| {
+                        settings.even_volume = on;
+                    }),
+                    cx,
+                ))
+        });
+        let has_saved = (self.saved.as_ref()).is_some_and(|saved| !saved.songs.is_empty());
+        let storage = (source == MusicSource::YouTube || has_saved).then(|| {
+            Group::new("Storage")
+                .child(row(
+                    "Room for saved songs",
+                    "1 GB is about 300 songs",
+                    choice(
+                        [("1 GB", 1), ("3 GB", 3), ("10 GB", 10)],
+                        settings.saved_songs_gb,
+                        |settings, limit| settings.saved_songs_gb = limit,
+                    ),
+                    cx,
+                ))
+                .child(self.render_saved_songs(cx))
+        });
+        groups().child(music).children(sound).children(storage)
+    }
+
+    fn render_general(&self, cx: &Context<Self>) -> Div {
+        let settings = get(cx);
+        let changes = Group::new("Your changes")
+            .child(row(
+                "Save to Spotify",
+                if settings.save_to_spotify {
+                    "Your likes, playlists and profile are on all your devices"
+                } else {
+                    "New likes, playlists and profile changes stay in Orbit"
+                },
+                toggle(
+                    "Save to Spotify",
+                    settings.save_to_spotify,
+                    |settings, on| settings.save_to_spotify = on,
+                ),
+                cx,
+            ))
+            .when(!local::get(cx).is_empty(), |group| {
+                group.child(self.render_local_changes(cx))
+            });
+        let app = Group::new("App")
+            .child(row(
+                "Start on",
+                "The page you see when the app opens",
+                choice(
+                    [
+                        ("Home", StartPage::Home),
+                        ("Search", StartPage::Search),
+                        ("Library", StartPage::Library),
+                    ],
+                    settings.start_page,
+                    |settings, page| settings.start_page = page,
+                ),
+                cx,
+            ))
+            .child(row(
+                "Settings file",
+                "Changes show up as soon as you save it",
+                Button::new("open-file")
+                    .secondary()
+                    .label("Open settings.json")
+                    .on_click(|_, _, cx| store::open_file(cx)),
+                cx,
+            ));
+        groups().child(app).child(changes)
+    }
+
+    fn look_for_updates(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.updates = Updates::Looking(cx.spawn(async move |this, cx| {
+            let found = updates::look().await;
+            if let Err(problem) = &found {
+                log::warn!("Could not look for updates: {problem}");
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.updates = Updates::Known(found);
+                cx.notify();
+            });
+        }));
+        cx.notify();
     }
 }
 
 impl Render for Popup {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_sensitivity(window, cx);
+        if self.section == Section::Playback {
+            self.follow_usage(window, cx);
+        }
         let problem = store::problem(cx).map(|problem| {
             div()
                 .pb_4()
@@ -451,7 +629,7 @@ impl Render for Popup {
                                 // Room for the scrollbar, and for the outline of the chosen theme.
                                 .pr_3()
                                 .children(problem)
-                                .child(self.render_section(cx)),
+                                .child(self.render_section(window, cx)),
                         ),
                 ),
             )
@@ -472,7 +650,7 @@ fn sending(local: &Local) -> String {
     format!("{changes} to your account and all your devices.{removed}")
 }
 
-fn brand(source: MusicSource) -> Brand {
+pub fn brand(source: MusicSource) -> Brand {
     match source {
         MusicSource::Spotify => Brand {
             label: "Spotify",
@@ -487,28 +665,6 @@ fn brand(source: MusicSource) -> Brand {
             text: 0xffffff,
         },
     }
-}
-
-/// A setting: what it is on the left, and what changes it on the right.
-pub(super) fn row(
-    title: &'static str,
-    detail: &'static str,
-    control: impl IntoElement,
-    cx: &App,
-) -> impl IntoElement {
-    h_flex()
-        .gap_4()
-        .justify_between()
-        // In line with the pictures of the themes.
-        .px(px(4.))
-        .child(
-            v_flex()
-                .min_w_0()
-                .text_sm()
-                .child(div().font_weight(FontWeight::MEDIUM).child(title))
-                .child(div().text_color(cx.theme().muted_foreground).child(detail)),
-        )
-        .child(div().flex_none().child(control))
 }
 
 fn toggle(
@@ -537,71 +693,26 @@ fn choice<T: Copy + PartialEq + 'static, const N: usize>(
     }))
 }
 
-fn themes(settings: &Settings, cx: &App) -> impl IntoElement {
-    let cards = settings.all_themes().into_iter().map(|(name, palette)| {
-        let chosen = settings.theme == *name;
-        let choose = {
-            let name = name.to_string();
-            move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
-                change(cx, |settings| settings.theme = name.clone());
-            }
-        };
-        theme_card(name, &palette, chosen, cx).on_click(choose)
-    });
-    div().grid().grid_cols(3).gap_3().children(cards)
+fn groups() -> Div {
+    v_flex().gap(px(28.))
 }
 
-/// A theme's name below a glimpse of its colors.
-fn theme_card(name: SharedString, palette: &Palette, chosen: bool, cx: &App) -> Pressable {
-    const MARKS: usize = 9;
+/// One of the buttons on the left.
+pub(super) fn side_button(id: &'static str, label: impl Into<SharedString>, cx: &App) -> Pressable {
     let theme = cx.theme();
-    let (outline, quiet, ring) = (theme.foreground, theme.muted_foreground, theme.ring);
-    let marks = (0..MARKS).map(|ix| {
-        let heat = (ix + 1) as f32 / MARKS as f32;
-        let size = px(3. + 7. * heat);
-        div()
-            .size(size)
-            .rounded(size / 2. * (1. - heat))
-            .bg(palette.art.at(heat))
-    });
-    let line = |width: f32| div().h(px(4.)).w(px(width)).rounded_full();
-    let preview = v_flex()
-        .w_full()
-        .h(PREVIEW_HEIGHT)
-        .justify_between()
-        .p(px(10.))
-        .rounded(theme.radius)
-        // Sets it apart where the popup has nearly the same color.
-        .border_1()
-        .border_color(theme.secondary_active)
-        .bg(Hsla::from(palette.background))
-        .child(h_flex().h(px(12.)).gap(px(4.)).children(marks))
-        .child(
-            v_flex()
-                .gap(px(5.))
-                .child(line(52.).bg(Hsla::from(palette.text)))
-                .child(line(34.).bg(Hsla::from(palette.muted_text))),
-        );
-    Pressable::new(ElementId::from(name.clone()))
-        .accessibility_label(name.clone())
+    let (raised, text) = (theme.secondary, theme.foreground);
+    Pressable::new(id)
+        .accessibility_label(label)
         .flex()
-        .flex_col()
-        .items_start()
-        .min_w_0()
-        .gap(px(6.))
+        .items_center()
+        .justify_start()
+        .w_full()
+        .h(px(32.))
+        .px(px(10.))
+        .rounded(theme.radius)
         .text_sm()
         .line_height(px(20.))
-        .text_color(if chosen { outline } else { quiet })
-        .hover(move |style| style.text_color(outline))
-        .focus_visible(move |style| style.text_color(ring))
-        .child(
-            div()
-                .w_full()
-                .p(px(2.))
-                .rounded(theme.radius + px(4.))
-                .border_2()
-                .border_color(if chosen { outline } else { transparent_black() })
-                .child(preview),
-        )
-        .child(div().w_full().px(px(4.)).truncate().child(name))
+        .text_color(theme.muted_foreground)
+        .hover(move |style| style.text_color(text))
+        .focus_visible(move |style| style.bg(raised).text_color(text))
 }

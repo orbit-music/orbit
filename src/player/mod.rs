@@ -6,13 +6,14 @@ mod playback;
 mod player_bar;
 mod queue_panel;
 mod seek_bar;
+mod setup;
 mod spectrum;
 
 pub use left_off::Keeper;
 pub use playback::{Habits, Playback};
 pub use player_bar::PlayerBar;
 pub use queue_panel::{QueuePanel, WIDTH as QUEUE_WIDTH};
-pub use spectrum::Spectrum;
+pub use setup::{SetupLine, SetupPanel, open as open_setup};
 
 use gpui_kit::{Context, Entity};
 
@@ -32,7 +33,7 @@ gpui_kit::actions!(
 pub fn observe_song<T: 'static>(playback: &Entity<Playback>, cx: &mut Context<T>) {
     let state = |playback: &Playback| {
         let track = playback.track().map(|track| track.uri().clone());
-        (track, playback.is_connected())
+        (track, playback.can_play())
     };
     let mut shown = state(playback.read(cx));
     cx.observe(playback, move |_, playback, cx| {

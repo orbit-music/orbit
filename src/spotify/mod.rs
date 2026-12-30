@@ -35,6 +35,7 @@ pub use player::{
     Event, Events, PlayOptions, Player, Repeat, Resume, Sound, SoundQuality, Source, Track,
 };
 pub use profile_editor::ProfileEditor;
+pub use runtime::spawn;
 pub use search::Found;
 pub use up_next::{Spot, UpNext};
 pub use word_times::is_wide;
@@ -63,7 +64,7 @@ impl MusicSource {
 pub enum Obstacle {
     /// Spotify requires it for playing music in other apps.
     NeedsPremium,
-    /// yt-dlp is not installed, which gets the music from YouTube.
+    /// yt-dlp is not there yet, which gets the music from YouTube.
     NeedsDownloader,
 }
 
@@ -71,7 +72,7 @@ impl Obstacle {
     pub fn explanation(self) -> &'static str {
         match self {
             Self::NeedsPremium => "Playing from Spotify needs a Premium account",
-            Self::NeedsDownloader => "Playing from YouTube needs yt-dlp",
+            Self::NeedsDownloader => "Press play to finish setting up",
         }
     }
 }

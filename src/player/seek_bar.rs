@@ -13,6 +13,7 @@ use gpui_kit::{
 use super::{Playback, spectrum::Spectrum};
 use crate::{
     settings,
+    spotify::Meter,
     theme::{self, Gradient},
 };
 
@@ -48,6 +49,8 @@ pub struct SeekBar {
     hovered: bool,
     pointer_x: Pixels,
     spectrum: Spectrum,
+    /// What it follows while muted.
+    silence: Meter,
     next_frame: Task<()>,
 }
 
@@ -66,6 +69,7 @@ impl SeekBar {
             hovered: false,
             pointer_x: px(0.),
             spectrum: Spectrum::new(),
+            silence: Meter::default(),
             next_frame: Task::ready(()),
         }
     }
@@ -80,6 +84,8 @@ impl SeekBar {
         let mut wait = playback.is_playing().then_some(SLOW_FRAME);
         let mut sound = (Vec::new(), 0.);
         if let Some(meter) = meter {
+            let is_heard = playback.audible_volume() > 0.;
+            let meter = if is_heard { meter } else { &self.silence };
             let sensitivity = f32::from(settings.visualizer_sensitivity.min(100)) / 100.;
             let count = bars_in(f32::from(window.viewport_size().width));
             self.spectrum

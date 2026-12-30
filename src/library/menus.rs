@@ -7,7 +7,7 @@ use gpui_kit::{
     base::Button as Pressable,
     black,
     component::{
-        ActiveTheme, Icon,
+        Icon,
         menu::{ContextMenu, ContextMenuExt, PopupMenu, PopupMenuItem},
     },
     prelude::*,
@@ -18,12 +18,15 @@ use super::{
     Library, Open,
     notice::{say, say_with_undo},
     playlist_dialog::{self, Subject},
+    playlist_picker,
     swipe::{Swipe, Swipeable, swipeable},
 };
 use crate::{
     local,
     player::Playback,
+    settings::{self, SwipeAction},
     spotify::{Collection, Credit, Kind, Song, Source},
+    theme,
     ui::{Glyph, Warning},
 };
 
@@ -31,6 +34,7 @@ use crate::{
 const MOST_QUEUED: usize = 500;
 /// The same as Spotify's, in every theme.
 const QUEUE_GREEN: u32 = 0x1ed760;
+const PLAYLIST_BLUE: u32 = 0x427df0;
 
 /// Songs to add somewhere.
 #[derive(Clone)]
@@ -90,35 +94,59 @@ impl SongMenu {
         element.context_menu(move |view, window, cx| self.fill(view, window, cx))
     }
 
-    /// The same for a row of a list, which can also be swiped: to the right to add the song to the
-    /// queue, and to the left to like it.
+    /// The same for a row of a list, which can also be swiped. The settings say what that does.
     pub fn on_row(self, id: impl Into<ElementId>, row: Pressable, cx: &App) -> Swipeable {
+        let settings = settings::get(cx);
+        let right = self.swipe(settings.swipe_right, cx);
+        let left = self.swipe(settings.swipe_left, cx);
+        swipeable(id, self.on(row), right, left)
+    }
+
+    fn swipe(&self, action: SwipeAction, cx: &App) -> Option<Swipe> {
         let (library, playback) = (self.library.clone(), self.playback.clone());
         let uri = self.uri.clone();
-        let queue = Swipe {
-            glyph: Glyph::ListEnd,
-            color: rgb(QUEUE_GREEN).into(),
-            on_color: black(),
-            act: Rc::new(move |cx| {
-                if playback.read(cx).is_connected() {
-                    enqueue(vec![uri.clone()], false, &library, &playback, cx);
+        Some(match action {
+            SwipeAction::Queue | SwipeAction::PlayNext => {
+                let right_after = action == SwipeAction::PlayNext;
+                Swipe {
+                    glyph: if right_after {
+                        Glyph::ListStart
+                    } else {
+                        Glyph::ListEnd
+                    },
+                    color: rgb(QUEUE_GREEN).into(),
+                    on_color: black(),
+                    act: Rc::new(move |_, cx| {
+                        if playback.read(cx).can_play() {
+                            enqueue(vec![uri.clone()], right_after, &library, &playback, cx);
+                        }
+                    }),
                 }
-            }),
-        };
-        let like = self.library.read(cx).is_liked(&self.uri).map(|liked| {
-            let (library, uri) = (self.library.clone(), self.uri.clone());
-            Swipe {
-                glyph: if liked {
-                    Glyph::Heart
-                } else {
-                    Glyph::HeartFilled
-                },
-                color: cx.theme().danger,
-                on_color: white(),
-                act: Rc::new(move |cx| like(&uri, !liked, &library, cx)),
             }
-        });
-        swipeable(id, self.on(row), queue, like)
+            SwipeAction::Like => {
+                let liked = library.read(cx).is_liked(&uri)?;
+                Swipe {
+                    glyph: if liked {
+                        Glyph::Heart
+                    } else {
+                        Glyph::HeartFilled
+                    },
+                    color: theme::liked(),
+                    on_color: white(),
+                    act: Rc::new(move |_, cx| like(&uri, !liked, &library, cx)),
+                }
+            }
+            SwipeAction::AddToPlaylist => Swipe {
+                glyph: Glyph::ListPlus,
+                color: rgb(PLAYLIST_BLUE).into(),
+                on_color: white(),
+                act: Rc::new(move |window, cx| {
+                    let batch = Batch::Songs(vec![uri.clone()]);
+                    playlist_picker::open(batch, library.clone(), window, cx);
+                }),
+            },
+            SwipeAction::Nothing => return None,
+        })
     }
 
     pub fn fill(
@@ -244,7 +272,7 @@ impl CollectionMenu {
         let batch = Batch::Collection(self.collection.clone());
         let playback = self.playback.clone();
         let play = item("Play", Glyph::Play)
-            .disabled(!playback.read(cx).is_connected())
+            .disabled(!playback.read(cx).can_play())
             .on_click(move |_, _, cx| {
                 let playback = playback.clone();
                 if library.read(cx).has_other_songs(&collection, cx) {
@@ -355,7 +383,7 @@ fn queue_items(
     playback: &Entity<Playback>,
     cx: &App,
 ) -> PopupMenu {
-    let can_play = playback.read(cx).is_connected();
+    let can_play = playback.read(cx).can_play();
     let add = |label, glyph, right_after| {
         let (batch, library) = (batch.clone(), library.clone());
         let playback = playback.clone();
@@ -388,12 +416,19 @@ fn enqueue(
         cx.notify();
         plays_now
     });
+    // A popup says what has to happen first.
+    if playback.read(cx).has_wish() {
+        return;
+    }
     let text = match (count, right_after) {
         (0, _) => {
             return library.update(cx, |_, cx| say("There are no songs in it", cx));
         }
-        // That can be seen and heard.
-        _ if plays_now => return,
+        // Getting it takes a moment, in which nothing else would say so.
+        _ if plays_now => {
+            let text = "Nothing was playing, so it plays now";
+            return library.update(cx, |_, cx| say(text, cx));
+        }
         (1, true) => "Plays next".to_owned(),
         (1, false) => "Added to the queue".to_owned(),
         (_, true) => format!("{count} songs play next"),
@@ -516,13 +551,22 @@ pub fn playlist_items(
                 PopupMenuItem::new(SharedString::from(&playlist.name))
                     .icon(icon(Glyph::ListMusic))
                     .on_click(move |_, _, cx| {
-                        let (target, playlist) = (library.clone(), playlist.clone());
-                        batch.clone().gather(&library, cx, move |songs, cx| {
-                            target.update(cx, |library, cx| {
-                                library.add_to_playlist(&playlist, songs, cx);
-                            });
-                        });
+                        add_to_playlist(&batch, &playlist, &library, cx);
                     }),
             )
         })
+}
+
+pub fn add_to_playlist(
+    batch: &Batch,
+    playlist: &Collection,
+    library: &Entity<Library>,
+    cx: &mut App,
+) {
+    let (target, playlist) = (library.clone(), playlist.clone());
+    batch.clone().gather(library, cx, move |songs, cx| {
+        target.update(cx, |library, cx| {
+            library.add_to_playlist(&playlist, songs, cx);
+        });
+    });
 }

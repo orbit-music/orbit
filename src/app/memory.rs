@@ -8,6 +8,17 @@ use crate::{config, player::Habits};
 pub struct Memory {
     pub listening: Habits,
     pub sidebar_collapsed: bool,
+    /// Whether the person went through the steps after signing in for the first time.
+    pub set_up: bool,
+    pub tips: Tips,
+}
+
+/// The tips that were shown, which happens once each.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Tips {
+    pub swipe: bool,
+    pub lyrics: bool,
 }
 
 impl Memory {

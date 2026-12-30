@@ -16,13 +16,13 @@ use gpui_kit::{
 
 use super::{
     NextTrack, Playback, PreviousTrack, ToggleMute, TogglePlay, ToggleQueue, playback::Track,
-    seek_bar::SeekBar,
+    seek_bar::SeekBar, setup::setup_ring,
 };
 use crate::{
     library::{Batch, Library, artist_links, heart, like_label, playlist_items, with_effect},
     lyrics::ToggleLyrics,
     spotify::{Obstacle, Repeat, Song},
-    ui::{Glyph, icon_button, icon_toggle, timestamp},
+    ui::{Glyph, icon_button, icon_toggle, loading_ring, timestamp},
 };
 
 const COVER_SIZE: Pixels = px(48.);
@@ -154,6 +154,7 @@ impl PlayerBar {
     fn render_now_playing(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let playback = self.playback.read(cx);
         let library = self.library.read(cx);
+        let needs_setup = playback.needs_setup();
         let refused = |track: &Track| library.was_refused(track.uri());
         let (title, detail): (SharedString, SharedString) = match playback.track() {
             Some(track) if refused(track) => {
@@ -173,8 +174,20 @@ impl PlayerBar {
             None if playback.is_connecting() => {
                 ("Nothing playing".into(), "Connecting to Spotify…".into())
             }
+            None if let Some(share) = playback.preparing().filter(|_| needs_setup) => {
+                let detail = match (share * 100.) as u32 {
+                    0 => "Starting…".into(),
+                    100 => "Almost done…".into(),
+                    percent => format!("{percent}% downloaded").into(),
+                };
+                ("Getting ready to play".into(), detail)
+            }
             None => (
-                "Nothing playing".into(),
+                if needs_setup {
+                    "Almost ready".into()
+                } else {
+                    "Nothing playing".into()
+                },
                 playback
                     .obstacle()
                     .map_or("Sign in with Spotify to play music", Obstacle::explanation)
@@ -194,7 +207,10 @@ impl PlayerBar {
             .flex_1()
             .min_w_0()
             .gap_3()
-            .child(cover(playback.track(), cx))
+            .child(match playback.preparing().filter(|_| needs_setup) {
+                Some(share) => preparing(share, cx).into_any_element(),
+                None => cover(playback.track(), cx).into_any_element(),
+            })
             .child(
                 v_flex()
                     .min_w_0()
@@ -234,7 +250,7 @@ impl PlayerBar {
             .as_ref()
             .and_then(|(uri, _)| self.library.read(cx).like_effect(uri));
         let button = icon_button("like", Glyph::Heart, like_label(liked), cx)
-            .icon(heart(liked, effect, cx))
+            .icon(heart(liked, effect))
             .toggled(liked)
             .disabled(known.is_none())
             .when_some(known, |this, (uri, liked)| {
@@ -243,7 +259,7 @@ impl PlayerBar {
                         .update(cx, |library, cx| library.set_liked(&uri, !liked, cx));
                 }))
             });
-        with_effect(button, effect, cx)
+        with_effect(button, effect)
     }
 
     /// Adds the current song to a playlist.
@@ -267,7 +283,7 @@ impl PlayerBar {
         } else {
             (Glyph::Play, "Play")
         };
-        let (connected, has_track) = (playback.is_connected(), playback.track().is_some());
+        let (can_play, has_track) = (playback.can_play(), playback.track().is_some());
         let repeat = playback.repeat();
         let (repeat_glyph, repeat_label) = match repeat {
             Repeat::Off => (Glyph::Repeat, "Repeat: off"),
@@ -305,9 +321,16 @@ impl PlayerBar {
                     .size(px(40.))
                     .rounded(px(20.))
                     .mx_1()
-                    .icon(Icon::new(play_glyph))
-                    .loading(playback.is_loading())
-                    .disabled(!connected)
+                    .map(|this| {
+                        if playback.is_loading() {
+                            let color = cx.theme().primary_foreground;
+                            this.icon(loading_ring("play-loading", color, cx).size(px(20.)))
+                                .loading(true)
+                        } else {
+                            this.icon(Icon::new(play_glyph))
+                        }
+                    })
+                    .disabled(!can_play)
                     .accessibility_label(play_label)
                     .tooltip_with_action(play_label, &TogglePlay, None)
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -428,13 +451,7 @@ impl Render for PlayerBar {
 
 /// The track's cover art, or a note where it would be.
 fn cover(track: Option<&Track>, cx: &App) -> Div {
-    let frame = h_flex()
-        .flex_none()
-        .justify_center()
-        .size(COVER_SIZE)
-        .rounded(COVER_SIZE * 0.2)
-        .overflow_hidden()
-        .bg(cx.theme().secondary);
+    let frame = cover_frame(cx);
     match track.and_then(|track| track.cover.clone()) {
         Some(cover) => frame.child(
             img(cover)
@@ -448,6 +465,21 @@ fn cover(track: Option<&Track>, cx: &App) -> Div {
                 .text_color(cx.theme().muted_foreground),
         ),
     }
+}
+
+/// How much of the setup is done, where the cover will be.
+fn preparing(share: f32, cx: &App) -> Div {
+    cover_frame(cx).child(setup_ring(share, px(24.), cx))
+}
+
+fn cover_frame(cx: &App) -> Div {
+    h_flex()
+        .flex_none()
+        .justify_center()
+        .size(COVER_SIZE)
+        .rounded(COVER_SIZE * 0.2)
+        .overflow_hidden()
+        .bg(cx.theme().secondary)
 }
 
 /// Keeps Space on play/pause while a slider inside has focus, which it takes when dragged.

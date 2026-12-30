@@ -41,7 +41,7 @@ impl Warning {
                 .p_5()
                 .border_0()
                 .bg(cx.theme().list_hover)
-                // The usual dimming is below all popups, so a popup behind this one needs its own.
+                // The app darkens itself, but not a popup behind this one.
                 .shadow(vec![BoxShadow {
                     color: black().opacity(0.5),
                     offset: point(px(0.), px(0.)),

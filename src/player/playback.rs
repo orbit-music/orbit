@@ -31,6 +31,13 @@ const MOST_UPCOMING: usize = 100;
 /// Going back restarts a song that is further along than this, in seconds.
 const RESTART_AFTER: f32 = 3.;
 
+/// What the person wanted to hear before music could play.
+enum Wish {
+    /// Whatever the play button plays.
+    Anything,
+    Source(Source),
+}
+
 /// What is playing and how.
 ///
 /// Spotify's player decides what happens; this mirrors its [`Event`]s for the interface and
@@ -42,6 +49,12 @@ pub struct Playback {
     connecting: bool,
     /// Why there is no player although someone is signed in.
     obstacle: Option<Obstacle>,
+    /// What to play once the setup is done.
+    wish: Option<Wish>,
+    /// The wish is new, and nobody said yet what has to happen first.
+    asks: bool,
+    /// How much of the setup is done, from 0 to 1, while that goes on.
+    preparing: Option<f32>,
     track: Option<Track>,
     playing: bool,
     clock: Clock,
@@ -121,6 +134,9 @@ impl Playback {
             player: None,
             connecting: false,
             obstacle: None,
+            wish: None,
+            asks: false,
+            preparing: None,
             track: None,
             playing: false,
             clock: Clock::default(),
@@ -167,6 +183,11 @@ impl Playback {
                 }
             }
         });
+        match self.wish.take() {
+            Some(Wish::Anything) => self.toggle_play(),
+            Some(Wish::Source(source)) => self.start(source),
+            None => {}
+        }
         cx.notify();
     }
 
@@ -184,6 +205,7 @@ impl Playback {
         self.songs = None;
         self.player = None;
         self.obstacle = None;
+        self.wish = None;
         self.listener = Task::ready(());
         self.up_next = UpNext::default();
         self.handle(Event::Stopped, cx);
@@ -191,14 +213,15 @@ impl Playback {
         cx.notify();
     }
 
-    /// Finds out where this person left off, which shows once there is a player.
-    pub fn recall(&mut self, username: String) {
+    /// Finds out where this person left off, which shows once there is a player. What played before
+    /// the app was closed only counts if they want that.
+    pub fn recall(&mut self, username: String, after_closing: bool) {
         if self
             .left
             .as_ref()
             .is_none_or(|left| left.username != username)
         {
-            self.left = LeftOff::load(&username);
+            self.left = after_closing.then(|| LeftOff::load(&username)).flatten();
         }
         self.username = username;
     }
@@ -293,6 +316,49 @@ impl Playback {
 
     pub fn is_connected(&self) -> bool {
         self.player.is_some()
+    }
+
+    /// Whether pressing play does something, if only to begin the setup.
+    pub fn can_play(&self) -> bool {
+        self.is_connected() || self.needs_setup()
+    }
+
+    /// Whether only a download is missing.
+    pub fn needs_setup(&self) -> bool {
+        self.obstacle == Some(Obstacle::NeedsDownloader)
+    }
+
+    /// Whether something should play that has to wait for the setup.
+    pub fn has_wish(&self) -> bool {
+        self.wish.is_some()
+    }
+
+    /// Whether the person should hear what has to happen first. That is once for every wish.
+    pub fn take_question(&mut self) -> bool {
+        std::mem::take(&mut self.asks) && self.wish.is_some()
+    }
+
+    pub fn ask_again(&mut self, cx: &mut Context<Self>) {
+        self.asks = true;
+        cx.notify();
+    }
+
+    fn wish_for(&mut self, wish: Wish) {
+        self.wish = self.needs_setup().then_some(wish);
+        self.asks = self.wish.is_some();
+    }
+
+    pub fn preparing(&self) -> Option<f32> {
+        self.preparing
+    }
+
+    pub fn set_preparing(&mut self, share: Option<f32>, cx: &mut Context<Self>) {
+        self.preparing = share;
+        cx.notify();
+    }
+
+    pub fn forget_wish(&mut self) {
+        self.wish = None;
     }
 
     pub fn obstacle(&self) -> Option<Obstacle> {
@@ -399,7 +465,9 @@ impl Playback {
 
     /// Pauses or resumes, or starts the liked songs if nothing is playing.
     pub fn toggle_play(&mut self) {
-        let Some(player) = &self.player else { return };
+        let Some(player) = &self.player else {
+            return self.wish_for(Wish::Anything);
+        };
         if self.resting {
             self.go_on(self.clock.position());
         } else if self.track.is_some() {
@@ -589,7 +657,9 @@ impl Playback {
     }
 
     fn begin(&mut self, source: Source, resume: Resume) {
-        let Some(player) = &self.player else { return };
+        let Some(player) = &self.player else {
+            return self.wish_for(Wish::Source(source));
+        };
         self.songs = match &source {
             Source::Songs { uris, .. } => Some(uris.clone()),
             _ => None,

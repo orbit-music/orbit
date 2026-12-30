@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::Playback;
 use crate::{
-    config,
+    config, settings,
     spotify::{Track, UpNext},
 };
 
@@ -71,9 +71,17 @@ impl Keeper {
     pub fn new(playback: Entity<Playback>, cx: &mut Context<Self>) -> Self {
         cx.observe(&playback, |this, _, cx| this.follow(cx))
             .detach();
+        settings::observe_in_view(cx, |this, cx| {
+            if settings::get(cx).pick_up_where_left_off {
+                this.follow(cx);
+            } else if this.kept.take().is_some() {
+                this.saving = Task::ready(());
+                LeftOff::forget();
+            }
+        });
         cx.on_app_quit(|this, cx| {
             let playback = this.playback.read(cx);
-            if playback.is_connected() {
+            if playback.is_connected() && settings::get(cx).pick_up_where_left_off {
                 keep(playback.left_off());
             }
             std::future::ready(())
@@ -89,7 +97,7 @@ impl Keeper {
     fn follow(&mut self, cx: &mut Context<Self>) {
         let playback = self.playback.read(cx);
         // Nothing plays without a connection, which does not mean that the person is done.
-        if !playback.is_connected() {
+        if !playback.is_connected() || !settings::get(cx).pick_up_where_left_off {
             return;
         }
         let track = playback.track().map(|track| track.uri());

@@ -71,7 +71,7 @@ struct Shown {
     playing: bool,
     starting: bool,
     loading: bool,
-    connected: bool,
+    can_play: bool,
     obstacle: Option<Obstacle>,
 }
 
@@ -82,7 +82,7 @@ impl Shown {
             playing: playback.is_playing(),
             starting: playback.is_starting(),
             loading: playback.is_loading(),
-            connected: playback.is_connected(),
+            can_play: playback.can_play(),
             obstacle: playback.obstacle(),
         }
     }
@@ -223,12 +223,12 @@ impl HomePage {
                 .primary()
                 .icon(Icon::new(glyph).with_size(px(14.)))
                 .label(label)
-                .disabled(!playback.is_connected())
-                .when_some(playback.obstacle(), |this, obstacle| {
-                    this.tooltip(obstacle.explanation())
-                })
-                .when_some(first, |this, uri| {
-                    this.on_hover(head_start(&self.playback, uri))
+                .disabled(!playback.can_play())
+                // One or the other: a tooltip also listens for the pointer, and only one can.
+                .map(|this| match (playback.obstacle(), first) {
+                    (Some(obstacle), _) => this.tooltip(obstacle.explanation()),
+                    (None, Some(uri)) => this.on_hover(head_start(&self.playback, uri)),
+                    (None, None) => this,
                 })
                 .on_click(cx.listener(|this, _, _, cx| this.play_or_pause(cx)))
         };
@@ -359,7 +359,7 @@ impl HomePage {
             return None;
         }
         let playback = self.playback.read(cx);
-        let can_play = playback.is_connected();
+        let can_play = playback.can_play();
         let rows = latest.songs.iter().map(|(ix, song)| {
             let ix = *ix;
             let uri = &latest.uris[ix];

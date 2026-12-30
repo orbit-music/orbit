@@ -1,5 +1,6 @@
 //! Who is signed in, remembered between launches.
 
+mod setup;
 mod storage;
 
 use std::{
@@ -9,10 +10,13 @@ use std::{
 
 use gpui_kit::{App, AsyncApp, Context, Entity, Image, SharedString, Task, WeakEntity};
 
+pub use setup::Setup;
+
 use crate::{
     library::{Library, say},
     local::{self, Local, Picture},
     player::Playback,
+    settings,
     spotify::{
         self, Connection, Error, Events, Login, MusicSource, Obstacle, Player, ProfileEditor,
         SignIn, YouTubePlayers,
@@ -37,6 +41,7 @@ pub struct Account {
     switch: Task<()>,
     /// Changes from here are on their way to Spotify.
     sending: Option<Task<()>>,
+    setup: Setup,
 }
 
 pub enum Status {
@@ -91,6 +96,7 @@ impl Account {
             chosen_source,
             switch: Task::ready(()),
             sending: None,
+            setup: Setup::default(),
         };
         this.restore(cx);
         this
@@ -111,6 +117,12 @@ impl Account {
     /// Why music cannot play although someone is signed in.
     pub fn obstacle(&self, cx: &App) -> Option<Obstacle> {
         self.playback.read(cx).obstacle()
+    }
+
+    /// Whether the song with this ID on Spotify is liked.
+    pub fn likes(&self, id: &str, cx: &App) -> bool {
+        let uri = format!("spotify:track:{id}");
+        self.library.read(cx).is_liked(&uri) == Some(true)
     }
 
     /// Changes where music comes from, which stops what is playing.
@@ -161,6 +173,7 @@ impl Account {
             Ok((player, events)) => playback.connect(player, events, cx),
             Err(obstacle) => playback.obstruct(obstacle, cx),
         });
+        cx.notify();
         // The player only says what is on the cover of a song once that plays.
         if let Some(uri) = self.playback.read(cx).missing_cover() {
             let cover = self
@@ -176,6 +189,29 @@ impl Account {
             })
             .detach();
         }
+    }
+
+    /// Plays with yt-dlp now that it is there.
+    fn look_for_downloader(&mut self, cx: &mut Context<Self>) -> Task<()> {
+        let volume = self.playback.read(cx).audible_volume();
+        let Status::SignedIn(user) = &self.status else {
+            return Task::ready(());
+        };
+        if self.obstacle(cx) != Some(Obstacle::NeedsDownloader) {
+            return Task::ready(());
+        }
+        let opened = user.youtube.clone().open(volume);
+        cx.spawn(async move |this, cx| match opened.await {
+            Ok(player) => {
+                let _ = this.update(cx, |this, cx| {
+                    // The person may have chosen something else meanwhile.
+                    if this.obstacle(cx) == Some(Obstacle::NeedsDownloader) {
+                        this.set_player(player, cx);
+                    }
+                });
+            }
+            Err(error) => log::error!("Could not play from YouTube: {error}"),
+        })
     }
 
     /// Connects with the saved login.
@@ -514,8 +550,10 @@ async fn connect(this: WeakEntity<Account>, login: Login, cx: &mut AsyncApp) {
             player.set_sound(this.playback.read(cx).sound());
         }
         local::open(library.username(), cx);
-        this.playback
-            .update(cx, |playback, _| playback.recall(library.username()));
+        let after_closing = settings::get(cx).pick_up_where_left_off;
+        this.playback.update(cx, |playback, _| {
+            playback.recall(library.username(), after_closing);
+        });
         let on_spotify = (
             SharedString::from(profile.name),
             profile.picture.and_then(picture),

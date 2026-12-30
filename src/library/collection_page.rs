@@ -356,12 +356,17 @@ impl CollectionPage {
                                         .primary()
                                         .icon(Icon::new(Glyph::Play))
                                         .label("Play")
-                                        .disabled(!playback.is_connected() || is_empty)
-                                        .when_some(playback.obstacle(), |this, obstacle| {
-                                            this.tooltip(obstacle.explanation())
-                                        })
-                                        .when_some(first, |this, uri| {
-                                            this.on_hover(head_start(&self.playback, uri))
+                                        .disabled(!playback.can_play() || is_empty)
+                                        // One or the other: a tooltip also listens for the
+                                        // pointer, and only one can.
+                                        .map(|this| match (playback.obstacle(), first) {
+                                            (Some(obstacle), _) => {
+                                                this.tooltip(obstacle.explanation())
+                                            }
+                                            (None, Some(uri)) => {
+                                                this.on_hover(head_start(&self.playback, uri))
+                                            }
+                                            (None, None) => this,
                                         })
                                         .on_click(cx.listener(|this, _, _, cx| this.play_all(cx))),
                                 )
@@ -443,7 +448,7 @@ impl CollectionPage {
         let details = self.details.get(&ix);
         let song = details.and_then(Option::as_ref);
         let is_current = playback.is_current(uri);
-        let can_play = playback.is_connected() && song.is_some();
+        let can_play = playback.can_play() && song.is_some();
         let row = song_row(("song", ix), song, can_play, cx)
             .on_click(cx.listener(move |this, _, _, cx| this.play_song(ix, cx)))
             .on_hover(head_start(&self.playback, uri))

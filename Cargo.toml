@@ -10,42 +10,121 @@ repository = "https://github.com/orbit-music/orbit"
 name = "Orbit"
 path = "src/main.rs"
 
-[dependencies]
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
-env_logger = { version = "0.11", default-features = false }
-gpui-kit = { version = "1.2.0", default-features = false, features = ["gpui-pre", "component", "assets", "x11"] }
-http = "1"
-image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
-log = "0.4"
-protobuf = "3.7"
-reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
-rodio = { version = "0.21", default-features = false, features = ["playback"] }
-roxmltree = "0.21"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-symphonia = { version = "0.5", default-features = false, features = ["aac", "isomp4"] }
-tokio = { version = "1", features = ["macros", "process", "rt-multi-thread", "sync", "time"] }
-uuid = { version = "1", features = ["v4"] }
+[dependencies.chrono]
+version = "0.4"
+default-features = false
+features = ["clock"]
+
+[dependencies.env_logger]
+version = "0.11"
+default-features = false
+
+[dependencies.gpui-kit]
+version = "1.2.0"
+default-features = false
+features = ["gpui-pre", "component", "assets", "x11"]
+
+[dependencies.http]
+version = "1"
+
+[dependencies.image]
+version = "0.25"
+default-features = false
+features = ["jpeg", "png", "webp"]
+
+[dependencies.log]
+version = "0.4"
+
+[dependencies.protobuf]
+version = "3.7"
+
+[dependencies.reqwest]
+version = "0.12"
+default-features = false
+features = ["native-tls"]
+
+[dependencies.rodio]
+version = "0.21"
+default-features = false
+features = ["playback"]
+
+[dependencies.roxmltree]
+version = "0.21"
+
+[dependencies.serde]
+version = "1"
+features = ["derive"]
+
+[dependencies.serde_json]
+version = "1"
+
+[dependencies.sha2]
+version = "0.10"
+
+[dependencies.symphonia]
+version = "0.5"
+default-features = false
+features = ["aac", "isomp4"]
+
+[dependencies.tokio]
+version = "1"
+features = ["macros", "process", "rt-multi-thread", "sync", "time"]
+
+[dependencies.uuid]
+version = "1"
+features = ["v4"]
+
+[dependencies.zip]
+version = "9"
+default-features = false
+features = ["deflate"]
 
 # Our fork of librespot. Its FORK.md says what is different.
-librespot-connect = { git = "https://github.com/orbit-music/orbit-librespot", branch = "orbit" }
-librespot-core = { git = "https://github.com/orbit-music/orbit-librespot", branch = "orbit" }
-librespot-metadata = { git = "https://github.com/orbit-music/orbit-librespot", branch = "orbit" }
-librespot-oauth = { git = "https://github.com/orbit-music/orbit-librespot", branch = "orbit" }
-librespot-playback = { git = "https://github.com/orbit-music/orbit-librespot", branch = "orbit", features = ["rodio-backend"] }
-librespot-protocol = { git = "https://github.com/orbit-music/orbit-librespot", branch = "orbit" }
+[dependencies.librespot-connect]
+git = "https://github.com/orbit-music/orbit-librespot"
+branch = "orbit"
+
+[dependencies.librespot-core]
+git = "https://github.com/orbit-music/orbit-librespot"
+branch = "orbit"
+
+[dependencies.librespot-metadata]
+git = "https://github.com/orbit-music/orbit-librespot"
+branch = "orbit"
+
+[dependencies.librespot-oauth]
+git = "https://github.com/orbit-music/orbit-librespot"
+branch = "orbit"
+
+[dependencies.librespot-playback]
+git = "https://github.com/orbit-music/orbit-librespot"
+branch = "orbit"
+features = ["rodio-backend"]
+
+[dependencies.librespot-protocol]
+git = "https://github.com/orbit-music/orbit-librespot"
+branch = "orbit"
 
 # For the Dock icon.
-[target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSImage", "NSResponder"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData"] }
+[target.'cfg(target_os = "macos")'.dependencies.objc2]
+version = "0.6"
+
+[target.'cfg(target_os = "macos")'.dependencies.objc2-app-kit]
+version = "0.3"
+default-features = false
+features = ["std", "NSApplication", "NSImage", "NSResponder"]
+
+[target.'cfg(target_os = "macos")'.dependencies.objc2-foundation]
+version = "0.3"
+default-features = false
+features = ["std", "NSData"]
 
 # For the icon of the program itself.
-[target.'cfg(windows)'.build-dependencies]
-winresource = "0.1"
+[target.'cfg(windows)'.build-dependencies.winresource]
+version = "0.1"
 
-# Too slow without optimization: decrypting and decoding music, and resizing and drawing pictures.
+# Too slow without optimization: decrypting and decoding music, resizing and drawing pictures, and
+# checking and unpacking downloads.
 [profile.dev.package]
 aes = { opt-level = 3 }
 ctr = { opt-level = 3 }
@@ -56,6 +135,7 @@ librespot-playback = { opt-level = 3 }
 png = { opt-level = 3 }
 resvg = { opt-level = 3 }
 rodio = { opt-level = 3 }
+sha2 = { opt-level = 3 }
 symphonia-bundle-flac = { opt-level = 3 }
 symphonia-bundle-mp3 = { opt-level = 3 }
 symphonia-codec-aac = { opt-level = 3 }
@@ -66,4 +146,5 @@ symphonia-format-ogg = { opt-level = 3 }
 tiny-skia = { opt-level = 3 }
 ttf-parser = { opt-level = 3 }
 usvg = { opt-level = 3 }
+zip = { opt-level = 3 }
 zune-jpeg = { opt-level = 3 }

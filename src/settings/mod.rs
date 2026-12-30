@@ -2,11 +2,18 @@
 //! for changing them.
 
 mod about;
+mod controls;
+mod group;
 mod popup;
 mod profile;
+mod storage;
 mod store;
+mod themes;
+mod updates;
 
-pub use popup::{Section, open};
-pub use store::{LyricsStyle, Settings, StartPage, change, get, init, observe, observe_in_view};
+pub use group::row;
+pub use popup::{Section, brand, open};
+pub use store::{Settings, StartPage, SwipeAction, change, get, init, observe, observe_in_view};
+pub use themes::themes;
 
 gpui_kit::actions!(settings, [OpenSettings]);

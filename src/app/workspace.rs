@@ -1,38 +1,37 @@
 use std::time::Duration;
 
 use gpui_kit::{
-    Anchor, Animation, AnimationExt, Context, Div, Entity, FocusHandle, Pixels, Task, Window,
+    Anchor, Animation, AnimationExt, App, Context, Div, Entity, FocusHandle, Pixels, SharedString,
+    Task, Window,
     base::{Transition, transition},
-    component::{
-        ActiveTheme, Sizable, Theme, WindowExt,
-        button::{Button, ButtonVariants},
-        h_flex,
-        notification::Notification,
-        v_flex,
-    },
+    component::{ActiveTheme, Theme, WindowExt, h_flex, notification::Notification, v_flex},
     div,
     prelude::*,
     px, relative,
 };
 
-use super::{keymap, memory::Memory};
+use super::{
+    keymap,
+    memory::{Memory, Tips},
+};
 use crate::{
     account::Account,
     home::{Go, HomePage},
     library::{
         Back, CollectionPage, Deleted, Library, LibraryPage, NewPlaylist, Notice, Open,
-        new_playlist,
+        new_playlist, say_tip,
     },
     lyrics::{CloseLyrics, LyricsScreen, ToggleLyrics},
     player::{
         NextTrack, Playback, PlayerBar, PreviousTrack, QUEUE_WIDTH, QueuePanel, ToggleMute,
-        TogglePlay, ToggleQueue,
+        TogglePlay, ToggleQueue, open_setup,
     },
     search::{OpenSearch, SearchPage},
-    settings::{self, OpenSettings, Section, StartPage},
+    settings::{self, OpenSettings, Section, StartPage, SwipeAction},
     sidebar::{Page, Sidebar, ToggleSidebar},
     spotify::Collection,
-    ui::{TITLE_BAR_HEIGHT, heading, window_frame},
+    theme,
+    ui::{Glyph, TITLE_BAR_HEIGHT, heading, icon_button, window_frame},
 };
 
 /// How long the app takes to appear.
@@ -42,12 +41,35 @@ const FADE: Duration = Duration::from_millis(250);
 const NOTE_SHOWN: Duration = Duration::from_secs(3);
 /// Long enough to decide.
 const NOTE_WITH_UNDO_SHOWN: Duration = Duration::from_secs(6);
+/// Long enough to read it and try.
+const TIP_SHOWN: Duration = Duration::from_secs(7);
 const NOTE_WIDTH: Pixels = px(300.);
 /// Above the player.
 const NOTE_BOTTOM: Pixels = px(116.);
 
 /// How long to wait for more changes before saving what to remember.
 const SETTLE: Duration = Duration::from_millis(500);
+
+/// Says what swiping a song does, if it does anything.
+fn swipe_tip(cx: &App) -> Option<String> {
+    let settings = settings::get(cx);
+    let (side, action) = [
+        ("right", settings.swipe_right),
+        ("left", settings.swipe_left),
+    ]
+    .into_iter()
+    .find(|(_, action)| *action != SwipeAction::Nothing)?;
+    let what = match action {
+        SwipeAction::Queue => "add it to the queue",
+        SwipeAction::PlayNext => "play it next",
+        SwipeAction::Like => "like it",
+        SwipeAction::AddToPlaylist => "add it to a playlist",
+        SwipeAction::Nothing => return None,
+    };
+    Some(format!(
+        "Swipe a song to the {side} with two fingers to {what}"
+    ))
+}
 
 /// The window's root view: sidebar and page side by side, with the player below.
 ///
@@ -76,6 +98,8 @@ pub struct Workspace {
     queue: Entity<QueuePanel>,
     queue_open: bool,
     memory: Memory,
+    /// The song that played last.
+    heard: Option<SharedString>,
     saving: Task<()>,
 }
 
@@ -112,8 +136,15 @@ impl Workspace {
             StartPage::Search => Page::Search,
             StartPage::Library => Page::Library,
         };
-        cx.observe(&playback, |this, _, cx| this.remember(cx))
-            .detach();
+        cx.observe_in(&playback, window, |this, playback, window, cx| {
+            this.remember(cx);
+            this.follow_songs(cx);
+            let asks = playback.update(cx, |playback, _| playback.take_question());
+            if asks && !window.has_active_dialog(cx) {
+                open_setup(this.account.clone(), playback, window, cx);
+            }
+        })
+        .detach();
         // In case it quits or closes before the last change was saved.
         cx.on_release(|this, _| this.memory.save()).detach();
         cx.on_app_quit(|this, _| {
@@ -171,26 +202,37 @@ impl Workspace {
         cx.subscribe(&library, |this, _, Deleted(uri), cx| this.leave(uri, cx))
             .detach();
         cx.subscribe_in(&library, window, |_, _, notice: &Notice, window, cx| {
+            let shown = if notice.is_tip { TIP_SHOWN } else { NOTE_SHOWN };
             let note = Notification::new()
                 .id::<Note>()
-                .message(notice.text.clone())
                 .placement(Anchor::BottomCenter)
                 .closable(false);
+            let text = notice.text.clone();
             let note = match notice.undo.clone() {
                 Some(undo) => note
-                    .action(move |_, _, cx| {
+                    .content(move |_, _, cx| {
                         let undo = undo.clone();
-                        Button::new("undo")
-                            .ghost()
-                            .small()
-                            .label("Undo")
+                        let button = icon_button("undo", Glyph::Undo, "Undo", cx)
+                            .size(px(28.))
+                            // The icon is as far from the edge as the text, and the message as
+                            // tall as one without a button.
+                            .mr(-px(7.))
+                            .my(-px(4.))
                             .on_click(cx.listener(move |note, _, window, cx| {
                                 undo.run(cx);
                                 note.dismiss(window, cx);
-                            }))
+                            }));
+                        h_flex()
+                            .gap_3()
+                            .justify_between()
+                            .text_sm()
+                            .line_height(px(20.))
+                            .child(div().min_w_0().child(text.clone()))
+                            .child(button.flex_none())
+                            .into_any_element()
                     })
                     .timeout(Some(NOTE_WITH_UNDO_SHOWN)),
-                None => note.timeout(Some(NOTE_SHOWN)),
+                None => note.message(text).timeout(Some(shown)),
             };
             window.push_notification(note, cx);
         })
@@ -216,6 +258,7 @@ impl Workspace {
             queue,
             queue_open: false,
             memory,
+            heard: None,
             saving: Task::ready(()),
         }
     }
@@ -225,7 +268,46 @@ impl Workspace {
         let memory = Memory {
             listening: self.playback.read(cx).habits(),
             sidebar_collapsed: self.sidebar.read(cx).is_collapsed(),
+            ..self.memory
         };
+        self.keep(memory, cx);
+    }
+
+    /// Shows a tip, unless that happened before.
+    fn tip(
+        &mut self,
+        seen: fn(&mut Tips) -> &mut bool,
+        text: impl FnOnce(&App) -> Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut memory = self.memory;
+        if std::mem::replace(seen(&mut memory.tips), true) {
+            return;
+        }
+        if let Some(text) = text(cx) {
+            self.keep(memory, cx);
+            self.library.update(cx, |_, cx| say_tip(text, cx));
+        }
+    }
+
+    /// The second song, since a tip may have led to the first one.
+    fn follow_songs(&mut self, cx: &mut Context<Self>) {
+        let playback = self.playback.read(cx);
+        let playing = playback.is_playing().then(|| playback.track()).flatten();
+        let Some(uri) = playing.map(|track| track.uri().clone()) else {
+            return;
+        };
+        if self.heard.as_ref() == Some(&uri) {
+            return;
+        }
+        let is_first = self.heard.replace(uri).is_none();
+        if !is_first && !self.lyrics.read(cx).is_open() {
+            let text = |_: &App| Some(format!("Press {} to see the lyrics", keymap::lyrics()));
+            self.tip(|tips| &mut tips.lyrics, text, cx);
+        }
+    }
+
+    fn keep(&mut self, memory: Memory, cx: &mut Context<Self>) {
         if self.memory == memory {
             return;
         }
@@ -314,6 +396,7 @@ impl Workspace {
                 cx.subscribe(&page, |this, _, _: &Back, cx| this.go_back(cx))
                     .detach();
                 self.collection_page = Some(page);
+                self.tip(|tips| &mut tips.swipe, swipe_tip, cx);
             }
             _ => {}
         }
@@ -463,8 +546,18 @@ impl Render for Workspace {
         let lyrics = transition("lyrics-shown", open, slide.clone(), window, cx);
         let open = if self.queue_open { 1. } else { 0. };
         let queue = transition("queue-shown", open, slide, window, cx);
+        // One for all popups. Each would bring its own and fade it in, so the app would light up
+        // for a moment whenever a popup opens another.
+        let has_popup = window.has_active_dialog(cx);
+        let motion = &cx.theme().motion;
+        let fade = Transition::new(motion.duration_normal).easing(motion.easing_move.clone());
+        let dim = transition("dim", if has_popup { 1. } else { 0. }, fade, window, cx);
         self.with_commands(window_frame(cx), cx)
             .track_focus(&self.focus)
             .child(self.render_app(lyrics, queue))
+            .when(dim > 0., |this| {
+                let dark = theme::dim(cx).opacity(dim);
+                this.child(div().absolute().inset_0().bg(dark))
+            })
     }
 }

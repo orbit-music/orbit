@@ -14,11 +14,11 @@ use gpui_kit::{
     px,
 };
 
-use super::popup::row;
+use super::group::{Group, row};
 use crate::{
     account::{Account, Status, User},
     local,
-    ui::{Cropper, PictureProblem, Warning, avatar, choose_picture},
+    ui::{Cropper, PictureProblem, Warning, avatar, choose_picture, loading_ring},
 };
 
 const PICTURE_SIZE: Pixels = px(88.);
@@ -273,12 +273,12 @@ impl Profile {
         v_flex()
             .gap_8()
             .child(person)
-            .child(row(
+            .child(Group::untitled().child(row(
                 "Sign out",
                 "Forgets your login on this computer",
                 sign_out,
                 cx,
-            ))
+            )))
             .into_any_element()
     }
 
@@ -300,7 +300,9 @@ impl Profile {
                         Self::sign_out(&this.account, window, cx);
                     })),
             );
-        row("Signing in…", "Finish in your browser", buttons, cx).into_any_element()
+        Group::untitled()
+            .child(row("Signing in…", "Finish in your browser", buttons, cx))
+            .into_any_element()
     }
 
     /// Also cancels a sign-in under way.
@@ -314,7 +316,10 @@ impl Profile {
             Button::new("save")
                 .primary()
                 .label(if self.saving { "Saving…" } else { "Save" })
-                .loading(self.saving)
+                .when(self.saving, |this| {
+                    let color = cx.theme().primary_foreground;
+                    this.icon(loading_ring("saving", color, cx)).loading(true)
+                })
                 .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
             Button::new("cancel")
                 .ghost()

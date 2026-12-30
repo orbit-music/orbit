@@ -11,6 +11,8 @@ use crate::spotify::Error;
 pub struct Notice {
     pub text: SharedString,
     pub undo: Option<Undo>,
+    /// How to do something, which takes longer to read.
+    pub is_tip: bool,
 }
 
 impl EventEmitter<Notice> for Library {}
@@ -38,6 +40,15 @@ pub fn say(text: impl Into<SharedString>, cx: &mut Context<Library>) {
     cx.emit(Notice {
         text: text.into(),
         undo: None,
+        is_tip: false,
+    });
+}
+
+pub fn say_tip(text: impl Into<SharedString>, cx: &mut Context<Library>) {
+    cx.emit(Notice {
+        text: text.into(),
+        undo: None,
+        is_tip: true,
     });
 }
 
@@ -50,6 +61,7 @@ pub fn say_with_undo(
     cx.emit(Notice {
         text: text.into(),
         undo: Some(Undo::new(take_back)),
+        is_tip: false,
     });
 }
 

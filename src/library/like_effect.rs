@@ -3,14 +3,11 @@
 use std::time::Duration;
 
 use gpui_kit::{
-    App, Hsla, Transformation, canvas,
-    component::{ActiveTheme, Icon},
-    deferred, div, point,
-    prelude::*,
-    px, radians, size,
+    Hsla, Transformation, canvas, component::Icon, deferred, div, point, prelude::*, px, radians,
+    size,
 };
 
-use crate::ui::Glyph;
+use crate::{theme, ui::Glyph};
 
 /// The longest of them.
 pub const LONGEST: Duration = Duration::from_millis(1100);
@@ -92,9 +89,9 @@ impl LikeEffect {
 
     /// What moves around the heart, centered on the element this is put in. Keeps the view moving
     /// until it is over.
-    pub fn render(self, cx: &App) -> impl IntoElement + use<> {
+    pub fn render(self) -> impl IntoElement + use<> {
         let t = self.elapsed.as_secs_f32();
-        let color = cx.theme().danger;
+        let color = theme::liked();
         let pieces: Vec<_> = if self.liked {
             FLOATING.iter().filter_map(|one| one.at(t, color)).collect()
         } else {

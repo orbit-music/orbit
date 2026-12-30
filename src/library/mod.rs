@@ -13,6 +13,7 @@ mod menus;
 mod more_button;
 mod notice;
 mod playlist_dialog;
+mod playlist_picker;
 mod send;
 mod song_row;
 mod store;
@@ -35,7 +36,7 @@ pub use like_button::{heart, like_label, song_like, with_effect};
 pub use links::{artist_links, credit_link};
 pub use menus::{Batch, CollectionMenu, Place, SongMenu, clear_queue, playlist_items, unqueue};
 pub use more_button::song_length;
-pub use notice::{Notice, say};
+pub use notice::{Notice, say, say_tip};
 pub use song_row::{
     SONG_ROW, head_start, names_skeleton, song_album, song_cover, song_names, song_row,
     song_skeleton, two_columns,

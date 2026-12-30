@@ -9,8 +9,8 @@ A clean, fast desktop music client for Spotify, written in Rust with
 > Orbit is not made, approved or supported by Spotify. It uses parts of Spotify that are not
 > officially open to other apps, so it can stop working at any time, and using it may go against
 > Spotify's terms. Playing music needs Spotify Premium, or else
-> [yt-dlp](https://github.com/yt-dlp/yt-dlp), which gets the audio from YouTube. That goes against
-> YouTube's terms.
+> [yt-dlp](https://github.com/yt-dlp/yt-dlp), which gets the audio from YouTube and which Orbit
+> offers to download. That goes against YouTube's terms.
 
 ## Install
 
@@ -42,6 +42,7 @@ sudo apt-get install build-essential pkg-config libasound2-dev libfontconfig-dev
 
 ```sh
 cargo run                # try it
+ORBIT_ONBOARDING=1 cargo run  # try the steps for new people again
 cargo test               # run the tests
 scripts/mac-app.sh       # build Orbit.app
 scripts/linux-app.sh     # build the Linux download

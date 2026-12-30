@@ -32,7 +32,6 @@ pub struct Settings {
     /// Whether the seek bar moves to the music, and how strongly, from 0 to 100.
     pub visualizer: bool,
     pub visualizer_sensitivity: u8,
-    pub lyrics_style: LyricsStyle,
     /// Turns every animation off. Otherwise the system decides.
     pub reduce_motion: bool,
     pub start_page: StartPage,
@@ -41,6 +40,13 @@ pub struct Settings {
     /// Where the audio comes from. Left out, that depends on the account.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub music_from: Option<MusicSource>,
+    /// How much room played songs from YouTube may take, in gigabytes.
+    pub saved_songs_gb: u32,
+    /// Whether the app opens with the song that played last.
+    pub pick_up_where_left_off: bool,
+    /// What swiping a song with two fingers does.
+    pub swipe_right: SwipeAction,
+    pub swipe_left: SwipeAction,
     pub sound_quality: SoundQuality,
     /// Plays quiet and loud songs equally loud.
     pub even_volume: bool,
@@ -59,14 +65,34 @@ pub enum StartPage {
     Library,
 }
 
-/// How the lyrics screen looks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum LyricsStyle {
-    /// Lines that scroll by.
-    Default,
-    /// Words that circle the cover, which is a planet.
-    Orbit,
+pub enum SwipeAction {
+    Queue,
+    PlayNext,
+    Like,
+    AddToPlaylist,
+    Nothing,
+}
+
+impl SwipeAction {
+    pub const ALL: [Self; 5] = [
+        Self::Queue,
+        Self::PlayNext,
+        Self::Like,
+        Self::AddToPlaylist,
+        Self::Nothing,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Queue => "Add to queue",
+            Self::PlayNext => "Play next",
+            Self::Like => "Like",
+            Self::AddToPlaylist => "Add to playlist",
+            Self::Nothing => "Nothing",
+        }
+    }
 }
 
 impl Default for Settings {
@@ -76,11 +102,14 @@ impl Default for Settings {
             moving_art: true,
             visualizer: true,
             visualizer_sensitivity: 25,
-            lyrics_style: LyricsStyle::Default,
             reduce_motion: false,
             start_page: StartPage::Home,
             save_to_spotify: true,
             music_from: None,
+            saved_songs_gb: 1,
+            pick_up_where_left_off: true,
+            swipe_right: SwipeAction::Queue,
+            swipe_left: SwipeAction::Like,
             sound_quality: SoundQuality::High,
             even_volume: false,
             themes: BTreeMap::new(),

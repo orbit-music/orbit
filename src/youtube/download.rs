@@ -11,7 +11,7 @@ use std::{
 
 use tokio::{process::Command, time::timeout};
 
-use super::Error;
+use super::{Error, install};
 
 const PATIENCE: Duration = Duration::from_secs(60);
 /// AAC at 44.1 kHz, which is what the audio output plays. YouTube has 140 for nearly everything.
@@ -29,6 +29,11 @@ pub fn is_available() -> bool {
 
 pub async fn audio(video: &str) -> Result<Arc<[u8]>, Error> {
     let mut command = Command::new(program().ok_or(Error::NoDownloader)?);
+    if let Some(installed) = install::installed() {
+        let mut engine = OsString::from("quickjs:");
+        engine.push(installed.engine);
+        command.arg("--js-runtimes").arg(engine);
+    }
     command
         .args([
             "--ignore-config",
@@ -44,7 +49,7 @@ pub async fn audio(video: &str) -> Result<Arc<[u8]>, Error> {
         .stdin(Stdio::null())
         .kill_on_drop(true);
     #[cfg(windows)]
-    command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    command.creation_flags(super::NO_WINDOW);
 
     let output = timeout(PATIENCE, command.output())
         .await
@@ -64,7 +69,11 @@ fn problem(message: &str) -> Error {
     Error::Failed(last.unwrap_or("yt-dlp returned nothing").trim().to_owned())
 }
 
+/// The one that the app got and keeps up to date, or else one that the person installed.
 fn program() -> Option<PathBuf> {
+    if let Some(installed) = install::installed() {
+        return Some(installed.yt_dlp);
+    }
     let name = Path::new("yt-dlp").with_extension(env::consts::EXE_EXTENSION);
     folders()
         .into_iter()

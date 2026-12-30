@@ -8,10 +8,10 @@ use gpui_kit::{
 };
 
 use super::{Library, like_effect::LikeEffect, song_row::SONG_ROW};
-use crate::ui::Glyph;
+use crate::{theme, ui::Glyph};
 
 /// A heart, red if the person likes the song. It moves if they just changed that.
-pub fn heart(liked: bool, effect: Option<LikeEffect>, cx: &App) -> Icon {
+pub fn heart(liked: bool, effect: Option<LikeEffect>) -> Icon {
     let icon = Icon::new(if liked {
         Glyph::HeartFilled
     } else {
@@ -22,19 +22,19 @@ pub fn heart(liked: bool, effect: Option<LikeEffect>, cx: &App) -> Icon {
         this.transform(Transformation::scale(size(scale, scale)))
     });
     if liked {
-        icon.text_color(cx.theme().danger)
+        icon.text_color(theme::liked())
     } else {
         icon
     }
 }
 
 /// Surrounds a button that has a [`heart`] in it with what flies off it.
-pub fn with_effect(button: impl IntoElement, effect: Option<LikeEffect>, cx: &App) -> Div {
+pub fn with_effect(button: impl IntoElement, effect: Option<LikeEffect>) -> Div {
     div()
         .relative()
         .flex_none()
         .child(button)
-        .children(effect.map(|effect| effect.render(cx)))
+        .children(effect.map(|effect| effect.render()))
 }
 
 /// What pressing the heart does.
@@ -76,7 +76,7 @@ pub fn song_like(library: &Entity<Library>, uri: &str, cx: &App) -> impl IntoEle
                     .group_hover(SONG_ROW, |style| style.opacity(1.))
             })
             .focus_visible(move |style| style.opacity(1.).text_color(bright))
-            .child(heart(liked, effect, cx))
+            .child(heart(liked, effect))
     });
     h_flex()
         .flex_none()
@@ -87,7 +87,7 @@ pub fn song_like(library: &Entity<Library>, uri: &str, cx: &App) -> impl IntoEle
         })
         // Keeps its place while it is not known, so that nothing moves.
         .child(
-            with_effect(div().size_full().children(button), effect, cx)
+            with_effect(div().size_full().children(button), effect)
                 .size(px(32.))
                 // The heart itself is much smaller than what can be clicked.
                 .mr(-px(8.)),

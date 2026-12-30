@@ -65,6 +65,18 @@ pub fn cache_folder() -> io::Result<PathBuf> {
     }
 }
 
+/// Where the programs are that the app got for itself. They belong to this computer, so on Windows
+/// they do not follow the person to others like the settings may.
+pub fn programs_folder() -> io::Result<PathBuf> {
+    let base = if cfg!(windows) {
+        let app_data = std::env::var_os("LOCALAPPDATA").ok_or(io::ErrorKind::NotFound)?;
+        PathBuf::from(app_data).join("Orbit Music")
+    } else {
+        folder()?
+    };
+    Ok(base.join("programs"))
+}
+
 /// Reads a file, if it exists.
 pub fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
     match fs::read(path) {

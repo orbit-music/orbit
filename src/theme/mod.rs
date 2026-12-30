@@ -7,9 +7,9 @@ mod built_in;
 mod palette;
 
 use gpui_kit::{
-    App, Global,
+    App, Global, Hsla,
     base::{ReduceMotionPreference, set_reduce_motion_preference},
-    component::{Theme, ThemeMode},
+    component::{ActiveTheme, Theme, ThemeMode},
     px,
 };
 
@@ -19,6 +19,19 @@ pub use palette::{Appearance, Gradient, Palette};
 use palette::Color;
 
 use crate::settings;
+
+/// The red of everything that is liked, in every theme. Errors have their own.
+const LIKED: Color = Color(0xe8304f);
+
+/// What lies over the app while a popup is open.
+pub fn dim(cx: &App) -> Hsla {
+    let strength = if cx.theme().mode.is_dark() { 0.6 } else { 0.3 };
+    gpui_kit::black().opacity(strength)
+}
+
+pub fn liked() -> Hsla {
+    LIKED.into()
+}
 
 struct Active(Palette);
 
@@ -111,7 +124,8 @@ fn apply(palette: Palette, cx: &mut App) {
         colors.sidebar_accent_foreground = text.into();
         colors.list_hover = surface.mix(raised, 0.5);
 
-        colors.overlay = gpui_kit::black().opacity(if dark { 0.6 } else { 0.3 });
+        // The app darkens itself, with [`dim`].
+        colors.overlay = gpui_kit::transparent_black();
         colors.popover = raised.into();
         colors.popover_foreground = text.into();
         colors.status_bar = surface.into();

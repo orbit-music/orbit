@@ -24,7 +24,7 @@ use self::{
     speaker::{Report, Speaker},
 };
 use super::{
-    Error, Event, Events, Library, Obstacle, PlayOptions, Repeat, Resume, Source, Spot,
+    Error, Event, Events, Library, PlayOptions, Repeat, Resume, Source, Spot,
     meter::Meter,
     player::{milliseconds, seconds, send_cover, to_volume, track},
 };
@@ -68,7 +68,7 @@ impl DirectPlayer {
         let director = Director {
             session,
             library,
-            speaker: Speaker::new(|| mixer.get_soft_volume(), meter.clone()),
+            speaker: Speaker::new(mixer.get_soft_volume(), meter.clone()),
             events,
             queue: Queue::new(Vec::new().into(), None, false, Repeat::Off),
             coming: None,
@@ -346,7 +346,9 @@ impl Director {
             Err(Problem::YouTube(error)) => {
                 let hopeless = match error {
                     youtube::Error::Refused => Some("YouTube is blocking this for now. Try later"),
-                    youtube::Error::NoDownloader => Some(Obstacle::NeedsDownloader.explanation()),
+                    youtube::Error::NoDownloader => {
+                        Some("Open Orbit again to set up playing from YouTube")
+                    }
                     _ => None,
                 };
                 self.fail(&error.to_string(), hopeless);

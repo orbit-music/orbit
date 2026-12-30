@@ -4,10 +4,9 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, Div, ElementId, Entity, FontWeight, Hsla, Image, ObjectFit,
-    Pixels, ScrollEvent, SharedString, Size, StyledText, Task, TextRun, Window,
+    AnyElement, Context, Div, ElementId, Entity, FontWeight, Hsla, Image, ObjectFit, Pixels,
+    ScrollEvent, SharedString, Size, StyledText, Task, TextRun, Window,
     base::{Button, Transition, transition},
-    canvas,
     component::{ActiveTheme, ElementExt, Icon, h_flex, tooltip::Tooltip, v_flex},
     div, hsla, img,
     prelude::*,
@@ -18,14 +17,12 @@ use super::{
     CloseLyrics,
     backdrop::{Backdrop, Light},
     motion::{Goal, Motion, smooth},
-    orbit::{Now, Orbit},
     sweep::{FADE, sweep},
     verses::{Verse, current, verses},
 };
 use crate::{
     library::Library,
     player::Playback,
-    settings::{self, LyricsStyle},
     spotify::{self, Error, Lyrics, Song, Words},
     ui::{Glyph, TITLE_BAR_HEIGHT, fade_in, picture, pulse},
 };
@@ -84,8 +81,6 @@ pub struct LyricsScreen {
     /// The width and size of the letters that the heights are for.
     measured: Option<(f32, f32)>,
     motion: Motion,
-    /// Shows the lyrics instead if the person prefers that.
-    orbit: Entity<Orbit>,
     /// The size of the part with the lyrics.
     view: Size<Pixels>,
     /// When the person last scrolled, if the lyrics do not follow the music because of that.
@@ -113,7 +108,6 @@ impl LyricsScreen {
         })
         .detach();
         cx.on_release(|this, cx| this.backdrop.release(cx)).detach();
-        settings::observe_in_view(cx, |_, cx| cx.notify());
         Self {
             playback,
             library,
@@ -127,7 +121,6 @@ impl LyricsScreen {
             heights: Vec::new(),
             measured: None,
             motion: Motion::new(0),
-            orbit: cx.new(Orbit::new),
             view: Size::default(),
             browsed: None,
             browsing: 0.,
@@ -149,7 +142,6 @@ impl LyricsScreen {
             self.browsed = None;
             // The lines come in again.
             self.motion = Motion::new(self.verses.len());
-            self.orbit.update(cx, |orbit, _| orbit.restart());
             if matches!(self.state, State::Failed) {
                 self.uri = None;
             }
@@ -166,7 +158,6 @@ impl LyricsScreen {
             self.uri = uri.clone();
             self.lit = false;
             self.verses.clear();
-            self.orbit.update(cx, |orbit, _| orbit.restart());
             self.browsed = None;
             if let Some(cover) = self.cover.take() {
                 cover.remove_asset(cx);
@@ -260,7 +251,6 @@ impl LyricsScreen {
         };
         self.motion = Motion::new(self.verses.len());
         self.measured = None;
-        self.orbit.update(cx, |orbit, _| orbit.restart());
         cx.notify();
     }
 
@@ -272,7 +262,6 @@ impl LyricsScreen {
         let better = verses(&lines, self.playback.read(cx).duration());
         if better.len() == self.verses.len() {
             self.verses = better;
-            self.orbit.update(cx, |orbit, _| orbit.refresh());
             self.state = State::Timed {
                 credit: lyrics.credit,
             };
@@ -300,7 +289,6 @@ impl LyricsScreen {
 
     fn seek(&mut self, position: f32, cx: &mut Context<Self>) {
         self.browsed = None;
-        self.orbit.update(cx, |orbit, _| orbit.stop_browsing());
         self.playback.update(cx, |playback, cx| {
             playback.seek(position);
             cx.notify();
@@ -608,154 +596,6 @@ impl LyricsScreen {
         }
     }
 
-    /// The words around the cover, or only the planet if there are none.
-    fn render_orbit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        let elapsed = self.last_frame.elapsed().as_secs_f32().min(0.1);
-        self.last_frame = Instant::now();
-        let still = cx.reduce_motion();
-        if !still {
-            self.phase += elapsed;
-        }
-        let playback = self.playback.read(cx);
-        let (position, playing) = (playback.position(), playback.is_playing());
-        let small = playback.track().and_then(|track| track.cover.clone());
-        let now = Now {
-            verses: &self.verses,
-            current: current(&self.verses, position),
-            position,
-            playing,
-            meter: playback.meter().cloned(),
-            cover: self.cover.clone().or(small),
-            elapsed,
-            still,
-        };
-        let moving = self.orbit.update(cx, |orbit, cx| {
-            orbit.advance(now, window, cx);
-            orbit.is_moving()
-        });
-        let active = window.is_window_active();
-        if !still && active && (playing || moving || self.backdrop.is_changing()) {
-            window.request_animation_frame();
-        } else {
-            let wait = if still { IDLE_FRAME } else { SLOW_FRAME };
-            self.next_frame = cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(wait).await;
-                let _ = this.update(cx, |_, cx| cx.notify());
-            });
-        }
-
-        let orbit = self.orbit.clone();
-        let paint = move |bounds: Bounds<Pixels>, _, window: &mut Window, cx: &mut App| {
-            orbit.update(cx, |orbit, cx| orbit.paint(bounds, window, cx));
-        };
-        div()
-            .absolute()
-            .inset_0()
-            .overflow_hidden()
-            // Space is darker than what the other lyrics are on.
-            .bg(hsla(240. / 360., 0.3, 0.03, 0.62))
-            .child(canvas(|_, _, _| {}, paint).size_full())
-    }
-
-    /// What lies over the planet and its ring: what they do, and what there is to say.
-    fn render_controls(
-        &mut self,
-        close: impl IntoElement,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let orbit = self.orbit.clone();
-        let hovered = orbit.read(cx).is_hovered();
-        let position = self.playback.read(cx).position();
-        // Those who cannot see the words still get to know them.
-        let line = current(&self.verses, position).and_then(|ix| self.verses[ix].text.clone());
-        let ring = div()
-            .id("orbit-lyrics")
-            .aria_label(line.unwrap_or_else(|| "Lyrics".into()))
-            .absolute()
-            .inset_0()
-            .when(hovered, |this| this.cursor_pointer())
-            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
-                let delta = event.delta.pixel_delta(px(40.));
-                // It turns with either direction, whichever is meant.
-                let (x, y) = (f32::from(delta.x), f32::from(delta.y));
-                let by = if x.abs() > y.abs() { x } else { y };
-                this.orbit.update(cx, |orbit, _| orbit.browse(by));
-                cx.notify();
-            }))
-            .on_mouse_move(
-                cx.listener(|this, event: &gpui_kit::MouseMoveEvent, _, cx| {
-                    let place = Some(event.position);
-                    if this.orbit.update(cx, |orbit, _| orbit.hover(place)) {
-                        cx.notify();
-                    }
-                }),
-            )
-            .on_hover(cx.listener(|this, inside: &bool, _, cx| {
-                if !inside && this.orbit.update(cx, |orbit, _| orbit.hover(None)) {
-                    cx.notify();
-                }
-            }))
-            .on_click(cx.listener(|this, event: &gpui_kit::ClickEvent, _, cx| {
-                let time = this.orbit.read(cx).time_at(event.position());
-                if let Some(time) = time {
-                    this.seek(time.max(0.), cx);
-                }
-            }));
-        let song = self.render_song(52., false, window, cx);
-        let message = self.message();
-        let credit = match &self.state {
-            State::Timed { credit } => Some(credit_line(credit, 0.4)),
-            _ => None,
-        };
-        let note = message.map(|message| {
-            v_flex()
-                .items_center()
-                .gap_1()
-                .child(
-                    div()
-                        .text_xl()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(white(0.95))
-                        .child(message.title),
-                )
-                .child(
-                    div()
-                        .text_base()
-                        .text_color(white(0.6))
-                        .child(message.detail),
-                )
-                .when(message.failed, |this| this.child(again(cx)))
-        });
-        div()
-            .size_full()
-            .relative()
-            .child(ring)
-            .child(
-                h_flex()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .px(px(20.))
-                    .gap_4()
-                    .justify_between()
-                    .items_start()
-                    .child(song)
-                    .child(close),
-            )
-            .child(
-                v_flex()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .bottom(px(20.))
-                    .items_center()
-                    .children(note)
-                    .children(credit),
-            )
-    }
-
     /// What there is instead of timed lyrics.
     fn render_other(&self, cx: &mut Context<Self>) -> AnyElement {
         let letters = self.letters();
@@ -1060,21 +900,11 @@ fn skeleton(letters: f32) -> impl IntoElement {
 
 impl Render for LyricsScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Without times, there is nothing to turn the ring by.
-        let orbits = settings::get(cx).lyrics_style == LyricsStyle::Orbit
-            && !matches!(self.state, State::Untimed { .. });
-        let scene = orbits.then(|| self.render_orbit(window, cx));
-        let content = if orbits {
-            let close = close_button();
-            self.render_controls(close, window, cx).into_any_element()
-        } else {
-            self.render_lines(window, cx)
-        };
+        let content = self.render_lines(window, cx);
         div()
             .size_full()
             .relative()
             .child(self.backdrop.render(self.phase))
-            .children(scene)
             .child(
                 // The strip above still moves the window.
                 div()

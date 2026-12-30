@@ -27,7 +27,8 @@ use super::meter::Meter;
 const CHANNELS: usize = NUM_CHANNELS as usize;
 /// How many samples wait to be played, half a second. That much may go wrong without a gap.
 const AHEAD: usize = SAMPLE_RATE as usize * CHANNELS / 2;
-/// How much louder or quieter each moment is at a pause. Stopping within one would click.
+/// How much louder or quieter each moment is at a pause or a new volume. Changing within one would
+/// click.
 const FADE: f32 = 1. / (SAMPLE_RATE as f32 * 0.008);
 /// The device asks for sound every few milliseconds, unless it is gone.
 const FADE_PATIENCE: Duration = Duration::from_millis(60);
@@ -36,12 +37,15 @@ const END_PATIENCE: Duration = Duration::from_secs(1);
 const PIECE: usize = 64 * CHANNELS;
 
 /// The sound between the player and the device. Clones are the same one.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Line(Arc<Mutex<Waiting>>);
 
-#[derive(Default)]
 struct Waiting {
+    /// As loud as they are in the song.
     samples: VecDeque<f32>,
+    volume: Box<dyn VolumeGetter + Send>,
+    /// The volume right now, which follows the chosen one without a click.
+    loudness: f32,
     /// Whether the device is to play them.
     flows: bool,
     /// How loud it is while fading, from 0 to 1.
@@ -55,6 +59,20 @@ struct Waiting {
 }
 
 impl Line {
+    /// The volume is applied at the very end, so that changing it is heard at once.
+    pub fn new(volume: Box<dyn VolumeGetter + Send>) -> Self {
+        Self(Arc::new(Mutex::new(Waiting {
+            samples: VecDeque::new(),
+            volume,
+            loudness: 0.,
+            flows: false,
+            level: 0.,
+            kept: false,
+            ended: false,
+            behind: Duration::ZERO,
+        })))
+    }
+
     /// The song came to its end, so what is left of it still plays.
     pub fn end(&self) {
         self.lock().ended = true;
@@ -81,14 +99,16 @@ impl Line {
     /// Fills the piece with what is heard next, which is silence if there is nothing.
     fn play(&self, piece: &mut [f32]) {
         let mut waiting = self.lock();
+        let volume = waiting.volume.attenuation_factor() as f32;
         for moment in piece.as_chunks_mut::<CHANNELS>().0 {
             let change = if waiting.flows { FADE } else { -FADE };
             waiting.level = (waiting.level + change).clamp(0., 1.);
-            let level = waiting.level;
+            waiting.loudness += (volume - waiting.loudness).clamp(-FADE, FADE);
+            let (level, loudness) = (waiting.level, waiting.loudness);
             for sample in moment {
                 // What is not heard stays for later.
                 let next = (level > 0.).then(|| waiting.samples.pop_front()).flatten();
-                *sample = next.unwrap_or(0.) * level;
+                *sample = next.unwrap_or(0.) * level * loudness;
             }
         }
     }
@@ -144,22 +164,16 @@ impl Source for Tap {
 pub struct Output {
     line: Line,
     meter: Meter,
-    volume: Box<dyn VolumeGetter + Send>,
-    /// The volume that the waiting samples have.
-    loudness: f64,
     /// Only open while playing. So each start picks up the current device, and a paused player lets
     /// the computer sleep.
     device: Option<OutputStream>,
 }
 
 impl Output {
-    /// The volume is the one that the player applies to the samples.
-    pub fn new(line: Line, meter: Meter, volume: Box<dyn VolumeGetter + Send>) -> Self {
+    pub fn new(line: Line, meter: Meter) -> Self {
         Self {
             line,
             meter,
-            volume,
-            loudness: 1.,
             device: None,
         }
     }
@@ -167,13 +181,7 @@ impl Output {
     /// Lets the sound flow, beginning with what the last pause kept.
     fn flow(&mut self) {
         let mut waiting = self.line.lock();
-        let volume = self.volume.attenuation_factor();
-        if self.loudness > 0. && volume != self.loudness {
-            // The volume was changed during the pause.
-            let change = (volume / self.loudness) as f32;
-            waiting.samples.iter_mut().for_each(|s| *s *= change);
-            self.loudness = volume;
-        }
+        waiting.loudness = waiting.volume.attenuation_factor() as f32;
         waiting.level = if waiting.samples.is_empty() { 1. } else { 0. };
         waiting.flows = true;
         waiting.kept = false;
@@ -232,7 +240,6 @@ impl Sink for Output {
             .samples()
             .map_err(|error| SinkError::OnWrite(error.to_string()))?;
         self.meter.add(Instant::now(), samples);
-        self.loudness = self.volume.attenuation_factor();
         let mut waiting = self.line.lock();
         waiting.ended = false;
         waiting.samples.extend(converter.f64_to_f32(samples));
@@ -297,15 +304,13 @@ mod tests {
 
     /// An output without a device, with this many moments of sound waiting.
     fn output(moments: usize) -> (Output, Line, Arc<Mutex<f64>>) {
-        let (line, volume) = (Line::default(), Arc::new(Mutex::new(1.)));
-        let output = Output::new(
-            line.clone(),
-            Meter::default(),
-            Box::new(Volume(volume.clone())),
-        );
+        let volume = Arc::new(Mutex::new(1.));
+        let line = Line::new(Box::new(Volume(volume.clone())));
+        let output = Output::new(line.clone(), Meter::default());
         let mut waiting = line.lock();
         waiting.samples = (0..moments * CHANNELS).map(|_| 0.5).collect();
         waiting.level = 1.;
+        waiting.loudness = 1.;
         waiting.flows = true;
         drop(waiting);
         (output, line, volume)
@@ -377,6 +382,18 @@ mod tests {
         line.forget();
         assert!(line.lock().samples.is_empty());
         assert_eq!(line.behind(), Duration::ZERO);
+    }
+
+    #[test]
+    fn a_new_volume_is_heard_at_once_without_a_jump() {
+        let (_output, line, volume) = output(20_000);
+        *volume.lock().unwrap() = 0.;
+        // Everything that waits was there before, and still goes silent within 10 milliseconds.
+        let sound = heard(&line, 441);
+        assert!(sound.windows(3).all(|s| (s[0] - s[2]).abs() < 0.002));
+        assert_eq!(sound[881], 0.);
+        *volume.lock().unwrap() = 0.5;
+        assert_eq!(heard(&line, 441)[881], 0.25);
     }
 
     #[test]

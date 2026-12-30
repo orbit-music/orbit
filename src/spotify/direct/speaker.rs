@@ -64,21 +64,19 @@ pub struct Speaker {
 }
 
 impl Speaker {
-    pub fn new(volume: impl Fn() -> Box<dyn VolumeGetter + Send>, meter: Meter) -> Self {
+    pub fn new(volume: Box<dyn VolumeGetter + Send>, meter: Meter) -> Self {
         let (orders, received) = mpsc::channel();
         let (sender, reports) = unbounded_channel();
         let position = Arc::new(AtomicU32::new(0));
         let shared = position.clone();
-        let (volume, outputs_volume) = (volume(), volume());
         thread::Builder::new()
             .name("speaker".into())
             .spawn(move || {
-                let line = Line::default();
+                let line = Line::new(volume);
                 Playing {
-                    output: Output::new(line.clone(), meter, outputs_volume),
+                    output: Output::new(line.clone(), meter),
                     line,
                     converter: Converter::new(None),
-                    volume,
                     song: 0,
                     decoder: None,
                     running: false,
@@ -152,7 +150,6 @@ struct Playing {
     output: Output,
     line: Line,
     converter: Converter,
-    volume: Box<dyn VolumeGetter + Send>,
     song: u64,
     decoder: Option<Decoder>,
     running: bool,
@@ -263,7 +260,7 @@ impl Playing {
             self.running = false;
             return Ok(());
         };
-        let Some((position, mut samples)) = decoder.next()? else {
+        let Some((position, samples)) = decoder.next()? else {
             // The output stays open, since most often another song follows.
             self.line.end();
             self.decoder = None;
@@ -272,8 +269,6 @@ impl Playing {
             return Ok(());
         };
         self.position.store(position, Ordering::Relaxed);
-        let volume = self.volume.attenuation_factor();
-        samples.iter_mut().for_each(|sample| *sample *= volume);
         self.output
             .write(AudioPacket::Samples(samples), &mut self.converter)
             .map_err(|error| error.to_string())

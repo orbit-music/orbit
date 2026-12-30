@@ -130,6 +130,15 @@ mod tests {
     }
 
     #[test]
+    fn hearts_stand_out_in_every_theme() {
+        for (name, palette) in all() {
+            for behind in [palette.background, palette.surface, palette.raised] {
+                assert!(contrast(crate::theme::LIKED, behind) > 3., "{name}");
+            }
+        }
+    }
+
+    #[test]
     fn every_theme_is_readable() {
         for (name, palette) in all() {
             for behind in [palette.background, palette.surface, palette.raised] {

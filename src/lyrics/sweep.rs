@@ -165,7 +165,7 @@ fn slices(curve: &Curve, position: f32) -> Vec<(f32, f32, f32)> {
 
 /// Says when the light gets to each place. It passes through all given points without sudden changes
 /// of speed, and never turns back.
-pub struct Curve(Vec<Knot>);
+struct Curve(Vec<Knot>);
 
 struct Knot {
     x: f32,
@@ -175,7 +175,7 @@ struct Knot {
 }
 
 impl Curve {
-    pub fn new(points: &[(f32, f32)]) -> Self {
+    fn new(points: &[(f32, f32)]) -> Self {
         let mut knots: Vec<Knot> = Vec::new();
         for &(x, time) in points {
             let time = knots.last().map_or(time, |last| last.time.max(time));
@@ -203,26 +203,12 @@ impl Curve {
         Self(knots)
     }
 
-    /// How far the light has come at this time.
-    pub fn place(&self, time: f32) -> f32 {
-        let (mut from, mut to) = self.ends();
-        for _ in 0..16 {
-            let middle = (from + to) / 2.;
-            if self.at(middle) < time {
-                from = middle;
-            } else {
-                to = middle;
-            }
-        }
-        (from + to) / 2.
-    }
-
-    pub fn ends(&self) -> (f32, f32) {
+    fn ends(&self) -> (f32, f32) {
         let at = |knot: Option<&Knot>| knot.map_or(0., |knot| knot.x);
         (at(self.0.first()), at(self.0.last()))
     }
 
-    pub fn at(&self, x: f32) -> f32 {
+    fn at(&self, x: f32) -> f32 {
         let next = self.0.partition_point(|knot| knot.x <= x);
         let (Some(a), Some(b)) = (
             next.checked_sub(1).and_then(|ix| self.0.get(ix)),

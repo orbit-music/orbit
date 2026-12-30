@@ -9,7 +9,6 @@ use gpui_kit::{
         h_flex,
         input::{Input, InputEvent, InputState},
         scroll::ScrollableElement,
-        spinner::Spinner,
         v_flex,
     },
     div,
@@ -25,7 +24,7 @@ use crate::{
     },
     player::{Playback, observe_song},
     spotify::{Collection, Found},
-    ui::{Glyph, heading, section_title, track_width},
+    ui::{Glyph, heading, loading_ring, section_title, track_width},
 };
 
 /// How long to wait for more typing before asking Spotify.
@@ -227,7 +226,7 @@ impl SearchPage {
             .focus_bordered(false)
             .prefix(div().pr_1().child(icon))
             .when(self.status == Status::Searching, |this| {
-                this.suffix(Spinner::new().small())
+                this.suffix(loading_ring("searching", cx.theme().muted_foreground, cx).small())
             })
             .cleanable(true)
     }
@@ -322,7 +321,7 @@ impl SearchPage {
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
         let playback = self.playback.read(cx);
-        let can_play = playback.is_connected();
+        let can_play = playback.can_play();
         let songs = found.songs.iter().zip(&*found.song_uris).take(count);
         songs
             .enumerate()

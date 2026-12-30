@@ -2,7 +2,6 @@
 
 mod backdrop;
 mod motion;
-mod orbit;
 mod screen;
 mod sweep;
 mod timing;

@@ -6,8 +6,8 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyElement, App, Context, ElementId, Global, Hsla, Pixels, Point, RenderOnce, ScrollEvent,
-    Task, TouchPhase, Window,
+    AnyElement, App, Context, DispatchPhase, ElementId, Global, HitboxBehavior, Hsla, Pixels,
+    Point, RenderOnce, ScrollEvent, Task, TouchPhase, Window, canvas,
     component::{ActiveTheme, Icon, h_flex},
     div,
     prelude::*,
@@ -162,6 +162,8 @@ impl Row {
     }
 }
 
+pub type Act = Rc<dyn Fn(&mut Window, &mut App)>;
+
 /// What swiping in one direction does.
 #[derive(Clone)]
 pub struct Swipe {
@@ -169,22 +171,22 @@ pub struct Swipe {
     pub color: Hsla,
     /// The icon's color on top of that.
     pub on_color: Hsla,
-    pub act: Rc<dyn Fn(&mut App)>,
+    pub act: Act,
 }
 
-/// A row that can be swiped to the right, and maybe to the left.
+/// A row that can be swiped to either side, unless nothing would happen.
 #[derive(IntoElement)]
 pub struct Swipeable {
     id: ElementId,
     contents: AnyElement,
-    right: Swipe,
+    right: Option<Swipe>,
     left: Option<Swipe>,
 }
 
 pub fn swipeable(
     id: impl Into<ElementId>,
     contents: impl IntoElement,
-    right: Swipe,
+    right: Option<Swipe>,
     left: Option<Swipe>,
 ) -> Swipeable {
     Swipeable {
@@ -210,7 +212,7 @@ impl RenderOnce for Swipeable {
         let shown = if offset < 0. {
             left.as_ref()
         } else {
-            Some(&right)
+            right.as_ref()
         };
         let strip = shown.filter(|_| offset != 0.).map(|swipe| {
             let (background, icon) = if is_enough {
@@ -239,68 +241,91 @@ impl RenderOnce for Swipeable {
                         .text_color(icon),
                 )
         });
+        let on_scroll = move |event: &ScrollEvent, window: &mut Window, cx: &mut App| {
+            if !event.delta.precise() {
+                return;
+            }
+            let by = event.delta.pixel_delta(Pixels::ZERO).map(f32::from);
+            let gesture = cx.default_global::<Gesture>();
+            let step = gesture.step(event.touch_phase, by, Instant::now());
+            let tells = gesture.tells;
+            match step {
+                Step::Scroll => return,
+                Step::Hold => {}
+                Step::Pull(pulled) => row.update(cx, |row, cx| {
+                    let act = act(pulled, right.as_ref(), left.as_ref());
+                    // It stays where it is if nothing would happen.
+                    let pulled = if act.is_some() { pulled } else { 0. };
+                    row.pulled = pulled;
+                    row.let_go = None;
+                    row.quiet = (!tells).then(|| {
+                        cx.spawn_in(window, async move |row, cx| {
+                            cx.background_executor().timer(PAUSE).await;
+                            let _ = cx.update(|window, cx| {
+                                let enough = row.update(cx, |row, cx| row.let_go(cx));
+                                if let (Ok(true), Some(act)) = (enough, act) {
+                                    act(window, cx);
+                                }
+                            });
+                        })
+                    });
+                    cx.notify();
+                }),
+                Step::LetGo => {
+                    let pulled = row.read(cx).pulled;
+                    let enough = row.update(cx, |row, cx| row.let_go(cx));
+                    if enough
+                        && event.touch_phase != TouchPhase::Cancelled
+                        && let Some(act) = act(pulled, right.as_ref(), left.as_ref())
+                    {
+                        act(window, cx);
+                    }
+                    // The page has to know that the fingers are gone, too.
+                    return;
+                }
+            }
+            // The page would scroll along.
+            cx.stop_propagation();
+        };
         div()
             .id((self.id, "swipe"))
             .relative()
             .w_full()
             .when_some(strip, |this, strip| this.overflow_hidden().child(strip))
             .child(div().relative().left(px(offset)).child(self.contents))
+            .child(on_scroll_first(on_scroll))
             // Nothing says so if the fingers leave while the pointer is elsewhere.
             .on_hover(move |there, _, cx| {
                 if !there {
                     leaving.update(cx, |row, cx| row.let_go(cx));
                 }
             })
-            .on_scroll(move |event: &ScrollEvent, _, cx| {
-                if !event.delta.precise() {
-                    return;
-                }
-                let by = event.delta.pixel_delta(Pixels::ZERO).map(f32::from);
-                let gesture = cx.default_global::<Gesture>();
-                let step = gesture.step(event.touch_phase, by, Instant::now());
-                let tells = gesture.tells;
-                match step {
-                    Step::Scroll => return,
-                    Step::Hold => {}
-                    Step::Pull(pulled) => row.update(cx, |row, cx| {
-                        let pulled = match &left {
-                            Some(_) => pulled,
-                            None => pulled.max(0.),
-                        };
-                        row.pulled = pulled;
-                        row.let_go = None;
-                        row.quiet = (!tells).then(|| {
-                            let act = act(pulled, &right, left.as_ref());
-                            cx.spawn(async move |row, cx| {
-                                cx.background_executor().timer(PAUSE).await;
-                                cx.update(|cx| {
-                                    let enough = row.update(cx, |row, cx| row.let_go(cx));
-                                    if let Ok(true) = enough {
-                                        act(cx);
-                                    }
-                                });
-                            })
-                        });
-                        cx.notify();
-                    }),
-                    Step::LetGo => {
-                        let pulled = row.read(cx).pulled;
-                        let enough = row.update(cx, |row, cx| row.let_go(cx));
-                        if enough && event.touch_phase != TouchPhase::Cancelled {
-                            act(pulled, &right, left.as_ref())(cx);
-                        }
-                    }
-                }
-                // The page would scroll along.
-                cx.stop_propagation();
-            })
     }
 }
 
+/// Listens over the whole row, before the page does. A page that bounces at its ends would keep
+/// everything but sideways movements for itself, and with that when the fingers come and go.
+fn on_scroll_first(
+    listener: impl Fn(&ScrollEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |_, hitbox, window, _| {
+            window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture && hitbox.should_handle_scroll(window) {
+                    listener(event, window, cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
 /// What to do for a row that was pulled this way.
-fn act(pulled: f32, right: &Swipe, left: Option<&Swipe>) -> Rc<dyn Fn(&mut App)> {
-    let swipe = left.filter(|_| pulled < 0.).unwrap_or(right);
-    swipe.act.clone()
+fn act(pulled: f32, right: Option<&Swipe>, left: Option<&Swipe>) -> Option<Act> {
+    let swipe = if pulled < 0. { left } else { right };
+    swipe.map(|swipe| swipe.act.clone())
 }
 
 #[cfg(test)]

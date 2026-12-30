@@ -1,18 +1,26 @@
 //! Songs from YouTube, for accounts that Spotify does not let play music in other apps.
 //!
 //! Finding a song asks YouTube Music's search. Getting its audio is left to
-//! [yt-dlp](https://github.com/yt-dlp/yt-dlp), which has to be installed: YouTube changes how that
-//! works all the time.
+//! [yt-dlp](https://github.com/yt-dlp/yt-dlp), which the app downloads once the person agrees:
+//! YouTube changes how that works all the time.
 
 mod cache;
 mod download;
+mod install;
 mod search;
 
 use std::{fmt, sync::Arc};
 
-pub use cache::{forget, get as saved};
+pub use cache::{
+    SavedSongs, clear as clear_saved, forget, get as saved, keep as keep_saved, set_limit,
+};
 pub use download::is_available;
+pub use install::{Problem, Progress, install, installed, keep_up_to_date, megabytes, remove};
 pub use search::Wanted;
+
+/// Keeps Windows from showing a terminal for a program.
+#[cfg(windows)]
+const NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, PartialEq)]
 pub enum Error {

@@ -13,6 +13,10 @@ use std::sync::Arc;
 
 use gpui_kit::QuitMode;
 
+pub use keymap::WORKSPACE;
+pub use memory::Memory;
+pub use menus::Quit;
+
 use self::{assets::Assets, images::ImageClient};
 
 use crate::{settings, theme};
