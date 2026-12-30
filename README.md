@@ -1,85 +1,79 @@
-<img src=".github/icon.png" width="128" alt="">
+<div align="center">
 
-# Orbit Music
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset=".github/logo-light.svg">
+  <img src=".github/logo-dark.svg" width="104" alt="">
+</picture>
 
-A clean, fast desktop music client for Spotify, written in Rust with
-[GPUI](https://gpui.rs).
+# Orbit
 
-> [!IMPORTANT]
-> Orbit is not made, approved, or supported by Spotify. It uses parts of Spotify that are not
-> officially open to other apps, so it can stop working at any time, and using it may go against
-> Spotify's terms. Playing music needs Spotify Premium, or else
-> [yt-dlp](https://github.com/yt-dlp/yt-dlp), which gets the audio from YouTube and which Orbit
-> offers to download.
+A free, open source desktop player for Spotify.<br>
+Zero telemetry, and far lighter on memory than Spotify.
+
+[Download](https://github.com/orbit-music/orbit/releases) &nbsp;·&nbsp;
+[Discord](https://discord.gg/vpvwJjPFrs) &nbsp;·&nbsp;
+[Build it yourself](CONTRIBUTING.md)
+
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset=".github/orbit-light.png">
+  <img src=".github/orbit-dark.png" alt="Orbit's home page, with playlists, liked songs, and the player">
+</picture>
+
+</div>
+
+<br>
+
+## Why Orbit
+
+- **Light on memory.** Orbit uses 104 MB where Spotify uses 753 MB, thanks to Rust and
+  [GPUI](https://gpui.rs).
+- **Zero telemetry.** No tracking, no analytics, and no crash reports.
+- **Live lyrics.** The words light up as they are sung.
+- **A player that moves.** The progress bar dances along with the music.
+- **Made to be yours.** Pick from six themes, or make your own colors and choose any font.
+- **Works without Premium.** Orbit can play the songs from YouTube instead.
+
+<sub>Memory measured on a Mac, with both apps just opened and nothing playing.</sub>
 
 ## Install
 
-Download Orbit for your system from [Releases](https://github.com/orbit-music/orbit/releases).
+Get the file for your system from [Releases](https://github.com/orbit-music/orbit/releases).
 
-- **macOS** (Apple silicon): open the `.dmg` and drag Orbit onto the Applications folder. macOS
-  blocks it the first time, because the app is not signed with an Apple developer certificate.
-  Allow it in System Settings → Privacy & Security.
-- **Windows** (64-bit): run the `.exe`, which needs no administrator. Windows may warn you about it
-  the first time, because the app is not signed. Choose More info → Run anyway.
-- **Debian and Ubuntu** (64-bit Intel and AMD): open the `.deb`, or install it with
-  `sudo apt install ./Orbit-Music-*.deb`. It needs Ubuntu 22.04, Debian 12 or newer.
-- **Other Linux** (64-bit Intel and AMD): make the `.AppImage` executable and open it. Nothing has
-  to be installed.
+| System | File | The first time |
+| :-- | :-- | :-- |
+| **macOS**<br>Apple silicon | `.dmg` | Drag Orbit onto the Applications folder and open it once. Then allow it in System Settings, under Privacy & Security. |
+| **Windows**<br>64-bit | `.exe` | Run the installer. If Windows warns you, choose More info, then Run anyway. |
+| **Debian,&nbsp;Ubuntu**<br>Intel&nbsp;and&nbsp;AMD | `.deb` | Open it, or use `sudo apt install ./Orbit-Music-*.deb`. Needs Debian 12, Ubuntu 22.04, or newer. |
+| **Other&nbsp;Linux**<br>Intel&nbsp;and&nbsp;AMD | `.AppImage` | Make it executable and open it. |
 
-On Linux, staying signed in needs a keyring, such as GNOME Keyring or KWallet.
+macOS and Windows ask because Orbit isn't signed with a paid certificate. On Linux, staying signed
+in needs a keyring, such as GNOME Keyring or KWallet.
 
-## Settings
+## Good to know
 
-Under Theme in the settings window you choose a theme and a font, and change any color to make a
-theme of your own.
+- **Orbit is not made, approved, or supported by Spotify.** It uses parts of Spotify that are not
+  officially open to other apps. It can stop working at any time, and using it may go against
+  Spotify's terms.
+- **Playing from Spotify needs Premium.** Without it, Orbit plays the songs from YouTube with
+  [yt-dlp](https://github.com/yt-dlp/yt-dlp), and offers to set that up for you.
+- **All settings are also in a file.** `settings.json` is in `~/.config/orbit-music`, or in
+  `%APPDATA%\Orbit Music` on Windows. Editors like Zed and VS Code suggest what you can write in it.
 
-Everything there is also in a file called `settings.json`. It is in `~/.config/orbit-music`, or in
-`%APPDATA%\Orbit Music` on Windows. Editors like Zed and VS Code suggest what you can write in it,
-such as the fonts on your computer, and point out mistakes.
+## Contributing
 
-## Build it yourself
+Found a bug, or have an idea? [Open an issue](https://github.com/orbit-music/orbit/issues) or tell
+us on [Discord](https://discord.gg/vpvwJjPFrs). [CONTRIBUTING.md](CONTRIBUTING.md) shows how to
+build Orbit and work on it.
 
-You need [Rust](https://rustup.rs) and your system's build tools: Xcode's command line tools on
-macOS, Visual Studio's C++ build tools on Windows, and on Debian or Ubuntu:
+## License and thanks
 
-```sh
-sudo apt-get install build-essential pkg-config libasound2-dev libfontconfig-dev libssl-dev \
-  libwayland-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev
-```
+Orbit is under the [GPL-3.0](LICENSE) license. You can use, change, and share it, as long as what you
+share stays open source under the same license.
 
-```sh
-cargo run                # try it
-ORBIT_ONBOARDING=1 cargo run  # try the steps for new people again
-cargo test               # run the tests
-scripts/mac-app.sh       # build Orbit.app
-scripts/mac-dmg.sh       # build the .dmg, which needs pipx
-scripts/windows-app.ps1  # build the .exe installer, which needs Inno Setup
-scripts/linux-app.sh     # build the .deb and the AppImage, on Debian or Ubuntu
-```
-
-To publish a release, change `version` in `Cargo.toml`, commit it, and push a tag with the same
-version, such as `v0.1.0`. GitHub then builds the app for every system and adds it to Releases.
-
-## Website
-
-The website is in [`website`](website), and is written in Rust too:
-
-```sh
-cd website
-cargo run                       # look at it on http://localhost:4000
-cargo run -- --example-release  # the same, as if there was a release
-cargo test                      # run the tests
-```
-
-The Discord link and the address of the site are in `website/src/config.rs`.
-
-## Thanks
-
-Orbit plays music with [our fork](https://github.com/orbit-music/orbit-librespot) of
-[librespot](https://github.com/librespot-org/librespot). Most icons are from
+It plays music with [our fork](https://github.com/orbit-music/orbit-librespot) of
+[librespot](https://github.com/librespot-org/librespot), and most icons are from
 [Lucide](https://lucide.dev).
 
-Copyright (C) 2026 Krixiup. Orbit is under the [GPL-3.0 license](LICENSE): you can use, change and
-share it, as long as what you share stays open source under the same license.
-
-Spotify is a trademark of Spotify AB.
+<sub>Copyright (C) 2026 Krixiup. Spotify is a trademark of Spotify AB.</sub>
