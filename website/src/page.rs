@@ -9,6 +9,7 @@ use crate::{
     theme,
 };
 
+/// In links that people share. The tab only says "Orbit".
 const TITLE: &str = "Orbit, a desktop player for Spotify";
 /// Two sentences, each on its own line where there is room.
 const SUMMARY: [&str; 2] = [
@@ -157,7 +158,7 @@ fn head(title: &str, description: &str, file: &str, scripted: bool) -> Html {
         head {
             meta charset="utf-8";
             meta name="viewport" content="width=device-width, initial-scale=1";
-            title { (title) }
+            title { @if title == TITLE { "Orbit" } @else { (title) } }
             meta name="description" content=(description);
             link rel="canonical" href=(address);
             meta property="og:title" content=(title);
@@ -166,7 +167,7 @@ fn head(title: &str, description: &str, file: &str, scripted: bool) -> Html {
             meta property="og:url" content=(address);
             meta property="og:image" content={ (ADDRESS) "images/midnight.jpg" };
             meta name="twitter:card" content="summary_large_image";
-            link rel="icon" href="images/icon.svg" type="image/svg+xml";
+            link rel="icon" href="images/planet.svg" type="image/svg+xml";
             link rel="stylesheet" href=(FONT);
             style { (Html::from_already_escaped(theme::start())) }
             link rel="stylesheet" href="style.css";

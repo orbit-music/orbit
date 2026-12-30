@@ -145,3 +145,8 @@ fn a_new_version_is_only_news_once_it_is_out() {
     assert!(released.contains("Orbit 0.2.0 is out") && released.contains("href=\"https://news\""));
     assert!(!page(false, true).contains("class=\"news\""));
 }
+
+#[test]
+fn the_tab_only_says_orbit() {
+    assert!(page(false, true).contains("<title>Orbit</title>"));
+}
