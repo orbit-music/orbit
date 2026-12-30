@@ -30,8 +30,12 @@ On Linux, staying signed in needs a keyring, such as GNOME Keyring or KWallet.
 
 ## Settings
 
-Everything in the settings window is also in a file called `settings.json`, along with themes you
-can change. It is in `~/.config/orbit-music`, or in `%APPDATA%\Orbit Music` on Windows.
+Under Theme in the settings window you choose a theme and a font, and change any color to make a
+theme of your own.
+
+Everything there is also in a file called `settings.json`. It is in `~/.config/orbit-music`, or in
+`%APPDATA%\Orbit Music` on Windows. Editors like Zed and VS Code suggest what you can write in it,
+such as the fonts on your computer, and point out mistakes.
 
 ## Build it yourself
 
@@ -55,6 +59,19 @@ scripts/linux-app.sh     # build the .deb and the AppImage, on Debian or Ubuntu
 
 To publish a release, change `version` in `Cargo.toml`, commit it, and push a tag with the same
 version, such as `v0.1.0`. GitHub then builds the app for every system and adds it to Releases.
+
+## Website
+
+The website is in [`website`](website), and is written in Rust too:
+
+```sh
+cd website
+cargo run                       # look at it on http://localhost:4000
+cargo run -- --example-release  # the same, as if there was a release
+cargo test                      # run the tests
+```
+
+The Discord link and the address of the site are in `website/src/config.rs`.
 
 ## Thanks
 

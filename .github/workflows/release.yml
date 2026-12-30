@@ -123,6 +123,7 @@ jobs:
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
+      actions: write
       contents: write
     steps:
       - uses: actions/download-artifact@v8
@@ -147,3 +148,10 @@ jobs:
           END
           gh release create "$GITHUB_REF_NAME" Orbit-Music-* --verify-tag \
             --title "Orbit Music $GITHUB_REF_NAME" --notes-file notes.md --generate-notes
+
+      # A release made by a workflow doesn't start others by itself.
+      - name: Update the website
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run website.yml --ref "${{ github.event.repository.default_branch }}"

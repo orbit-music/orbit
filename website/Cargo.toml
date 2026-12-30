@@ -1,0 +1,37 @@
+[package]
+name = "orbit-website"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# The tests are in tests/. The app's list of themes brings its own, which need GPUI.
+[lib]
+test = false
+doctest = false
+
+[[bin]]
+name = "orbit-website"
+path = "src/main.rs"
+test = false
+
+[dependencies.maud]
+version = "0.28"
+
+[dependencies.oxc]
+version = "0.165"
+features = ["codegen", "semantic", "transformer"]
+
+[dependencies.serde]
+version = "1"
+features = ["derive"]
+
+[dependencies.serde_json]
+version = "1"
+
+[dependencies.tiny_http]
+version = "0.12"
+
+[dependencies.ureq]
+version = "3"
+features = ["json"]

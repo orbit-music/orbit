@@ -1,0 +1,69 @@
+# Builds the website and puts it on GitHub Pages. The newest release and the contributors come from
+# GitHub, so it also runs after every release and once a day.
+#
+# To turn it on, once the repository is public:
+#   1. Settings → Pages → Source: GitHub Actions
+#   2. Settings → Secrets and variables → Actions → Variables: PUBLISH_WEBSITE = true
+name: Website
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - website/**
+      - src/theme/built_in.rs
+      - assets/icons/logo.svg
+      - .github/workflows/website.yml
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer version waits until the last one is online.
+concurrency:
+  group: website
+
+jobs:
+  publish:
+    if: vars.PUBLISH_WEBSITE == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+      pages: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    defaults:
+      run:
+        working-directory: website
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: denoland/setup-deno@v2
+
+      - name: Update Rust
+        run: rustup update stable && rustup default stable
+
+      - name: Test
+        run: |
+          deno check assets/*.ts
+          deno test assets
+          cargo test --locked
+
+      - name: Build
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: cargo run --locked -- build
+
+      - uses: actions/configure-pages@v6
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: website/dist
+
+      - uses: actions/deploy-pages@v5
+        id: pages
