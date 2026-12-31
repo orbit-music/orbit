@@ -2,7 +2,7 @@
 
 use gpui_kit::{App, KeyBinding, Keystroke, component::kbd::Kbd};
 
-use super::menus::{Hide, HideOthers, Minimize, Quit};
+use super::menus::{CloseWindow, Hide, HideOthers, Minimize, Quit};
 use crate::{
     library::NewPlaylist,
     lyrics::{CloseLyrics, ToggleLyrics},
@@ -58,6 +58,7 @@ fn bindings() -> Vec<KeyBinding> {
             KeyBinding::new("cmd-h", Hide, None),
             KeyBinding::new("alt-cmd-h", HideOthers, None),
             KeyBinding::new("cmd-m", Minimize, None),
+            KeyBinding::new("cmd-w", CloseWindow, None),
         ]);
     }
     bindings

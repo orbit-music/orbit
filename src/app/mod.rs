@@ -6,6 +6,7 @@ mod images;
 mod keymap;
 mod memory;
 mod menus;
+mod put_away;
 mod windows;
 mod workspace;
 
@@ -25,20 +26,21 @@ use crate::{settings, theme};
 const ID: &str = "com.krixiup.orbit-music";
 
 pub fn run() {
-    gpui_kit::application()
+    let app = gpui_kit::application()
         .with_assets(Assets)
-        .with_quit_mode(QuitMode::LastWindowClosed)
-        .run(|cx| {
-            cx.set_app_identity(ID, crate::NAME);
-            gpui_kit::init(cx);
-            cx.set_http_client(Arc::new(ImageClient));
-            settings::init(cx);
-            theme::init(cx);
-            keymap::init(cx);
-            menus::init(cx);
+        .with_quit_mode(QuitMode::LastWindowClosed);
+    app.on_reopen(windows::show);
+    app.run(|cx| {
+        cx.set_app_identity(ID, crate::NAME);
+        gpui_kit::init(cx);
+        cx.set_http_client(Arc::new(ImageClient));
+        settings::init(cx);
+        theme::init(cx);
+        keymap::init(cx);
+        menus::init(cx);
 
-            windows::init(cx);
-            dock_icon::show();
-            cx.activate(true);
-        });
+        windows::init(cx);
+        dock_icon::show();
+        cx.activate(true);
+    });
 }

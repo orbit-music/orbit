@@ -108,7 +108,7 @@ features = ["rodio-backend"]
 git = "https://github.com/orbit-music/orbit-librespot"
 branch = "orbit"
 
-# For the Dock icon, the media keys and what Control Center shows.
+# For the Dock icon, closing the window, the media keys and what Control Center shows.
 [target.'cfg(target_os = "macos")'.dependencies.block2]
 version = "0.6"
 
@@ -118,12 +118,12 @@ version = "0.6"
 [target.'cfg(target_os = "macos")'.dependencies.objc2-app-kit]
 version = "0.3"
 default-features = false
-features = ["std", "NSApplication", "NSImage", "NSResponder"]
+features = ["std", "NSApplication", "NSImage", "NSResponder", "NSView", "NSWindow"]
 
 [target.'cfg(target_os = "macos")'.dependencies.objc2-foundation]
 version = "0.3"
 default-features = false
-features = ["std", "NSData", "NSDictionary", "NSString", "NSValue"]
+features = ["std", "NSData", "NSDictionary", "NSNotification", "NSOperation", "NSString", "NSValue"]
 
 [target.'cfg(target_os = "macos")'.dependencies.objc2-core-foundation]
 version = "0.3"
@@ -151,7 +151,8 @@ version = "0.9"
 default-features = false
 features = ["use_zbus"]
 
-[target.'cfg(windows)'.dependencies.raw-window-handle]
+# To reach the system's own window.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies.raw-window-handle]
 version = "0.6"
 
 # For the icon of the program itself.

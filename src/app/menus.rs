@@ -2,12 +2,16 @@
 
 use gpui_kit::{App, Menu, MenuItem, actions};
 
+use super::windows;
 use crate::{library, lyrics, player, search, settings, sidebar};
 
 /// The short name, as in the Dock.
 const NAME: &str = "Orbit";
 
-actions!(app, [Quit, Hide, HideOthers, ShowAll, Minimize]);
+actions!(
+    app,
+    [Quit, Hide, HideOthers, ShowAll, Minimize, CloseWindow]
+);
 
 /// Call after the keymap is set up: menu items copy their shortcuts from it.
 pub fn init(cx: &mut App) {
@@ -24,6 +28,7 @@ pub fn init(cx: &mut App) {
             }
         });
     });
+    cx.on_action(|_: &CloseWindow, cx| windows::close(cx));
     cx.set_menus([
         Menu::new(NAME).items([
             MenuItem::action("Settings…", settings::OpenSettings),
@@ -34,7 +39,11 @@ pub fn init(cx: &mut App) {
             MenuItem::separator(),
             MenuItem::action(format!("Quit {NAME}"), Quit),
         ]),
-        Menu::new("File").items([MenuItem::action("New Playlist…", library::NewPlaylist)]),
+        Menu::new("File").items([
+            MenuItem::action("New Playlist…", library::NewPlaylist),
+            MenuItem::separator(),
+            MenuItem::action("Close Window", CloseWindow),
+        ]),
         Menu::new("Playback").items([
             MenuItem::action("Play/Pause", player::TogglePlay),
             MenuItem::action("Next", player::NextTrack),

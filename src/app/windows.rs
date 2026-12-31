@@ -5,7 +5,7 @@ use gpui_kit::{
     TitlebarOptions, WindowBounds, WindowOptions, component::TitleBar, point, prelude::*, px, size,
 };
 
-use super::{memory::Memory, workspace::Workspace};
+use super::{memory::Memory, put_away::put_away, workspace::Workspace};
 use crate::{
     account::Account,
     library::Library,
@@ -31,7 +31,7 @@ struct Windows {
     opening: bool,
 }
 
-struct Running(#[expect(dead_code, reason = "only kept alive")] Entity<Windows>);
+struct Running(Entity<Windows>);
 
 impl Global for Running {}
 
@@ -39,6 +39,35 @@ impl Global for Running {}
 pub fn init(cx: &mut App) {
     let windows = cx.new(Windows::new);
     cx.set_global(Running(windows));
+}
+
+/// The window on screen, or the one that was put away, and what it is for.
+fn current(cx: &App) -> Option<(Stage, AnyWindowHandle)> {
+    let Running(windows) = cx.try_global()?;
+    windows.read(cx).current
+}
+
+/// Brings back the window that was put away.
+pub fn show(cx: &mut App) {
+    if let Some((_, window)) = current(cx) {
+        let _ = window.update(cx, |_, window, _| window.activate_window());
+    }
+}
+
+/// Does the same as the window's own button.
+pub fn close(cx: &mut App) {
+    let Some((stage, window)) = current(cx) else {
+        return;
+    };
+    // The window is still busy with the shortcut that asked for this.
+    cx.defer(move |cx| {
+        let _ = window.update(cx, |_, window, cx| {
+            // No music plays yet on the welcome screen.
+            if stage == Stage::Welcome || !put_away(window, cx) {
+                window.remove_window();
+            }
+        });
+    });
 }
 
 impl Windows {
@@ -137,6 +166,7 @@ impl Windows {
         let (account, library) = (self.account.clone(), self.library.clone());
         let playback = self.playback.clone();
         let opened = gpui_kit::open_window(options, cx, |window, cx| {
+            window.on_window_should_close(cx, |window, cx| !put_away(window, cx));
             cx.new(|cx| Workspace::new(account, library, playback, window, cx))
         });
         cx.spawn(async move |_, _| Ok(opened.await?.0))
