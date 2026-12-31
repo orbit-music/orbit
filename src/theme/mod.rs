@@ -122,7 +122,8 @@ fn apply(palette: Palette, font: String, cx: &mut App) {
         colors.button_secondary_hover = raised.mix(text, 0.08);
         colors.button_secondary_active = raised.mix(text, 0.12);
         colors.button_secondary_foreground = text.into();
-        colors.accent = raised.into();
+        // Has to stand out on menus, which are `raised`.
+        colors.accent = raised.mix(text, 0.08);
         colors.accent_foreground = text.into();
 
         colors.sidebar = background.into();
