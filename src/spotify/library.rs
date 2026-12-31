@@ -2,6 +2,7 @@
 
 use std::{
     cmp::Reverse,
+    collections::HashMap,
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -338,10 +339,7 @@ impl Library {
                     Ok(uris)
                 }
                 Kind::Playlist => {
-                    let id = uri.rsplit(':').next().unwrap_or_default();
-                    let id = SpotifyId::from_base62(id)?;
-                    let playlist = self.0.spclient().get_playlist(&id).await?;
-                    let playlist: SelectedListContent = parse(&playlist)?;
+                    let playlist = self.playlist(uri).await?;
                     let items = &playlist.contents.items;
                     if items.len() < playlist.length() as usize {
                         log::warn!("Got {} of {} songs", items.len(), playlist.length());
@@ -360,6 +358,24 @@ impl Library {
             }
         })
         .await
+    }
+
+    /// When each song in the playlist with this URI was added, in milliseconds since 1970.
+    pub async fn dates_in(self, uri: Arc<str>) -> Result<HashMap<String, i64>, Error> {
+        runtime::spawn(async move {
+            let playlist = self.playlist(&uri).await?;
+            let items = playlist.contents.items.iter();
+            Ok(items
+                .map(|item| (item.uri().to_owned(), item.attributes.timestamp()))
+                .collect())
+        })
+        .await
+    }
+
+    async fn playlist(&self, uri: &str) -> Result<SelectedListContent, Error> {
+        let id = uri.rsplit(':').next().unwrap_or_default();
+        let id = SpotifyId::from_base62(id)?;
+        parse(&self.0.spclient().get_playlist(&id).await?)
     }
 
     /// The songs in the collection with this URI.

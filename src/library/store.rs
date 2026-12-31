@@ -8,6 +8,7 @@ use gpui_kit::{App, Context, EventEmitter, Task, prelude::*};
 
 use super::{
     Deleted, Open,
+    collection_page::Sort,
     like_effect::{LONGEST, LikeEffect},
     likes::Likes,
     notice::{refuse, say_with_undo},
@@ -36,6 +37,8 @@ pub struct Library {
     pub(super) changed: HashMap<Arc<str>, Arc<[String]>>,
     /// The playlists without a cover of their own.
     pub(super) made_covers: HashSet<Arc<str>>,
+    /// How the person sorted playlists, until the app closes.
+    pub(super) sorts: HashMap<Arc<str>, Sort>,
     albums: Shelf,
     artists: Shelf,
     /// Once loaded, so that opening them is instant.
@@ -98,6 +101,7 @@ impl Library {
             playlists: Shelf::Loading,
             changed: HashMap::new(),
             made_covers: HashSet::new(),
+            sorts: HashMap::new(),
             albums: Shelf::Loading,
             artists: Shelf::Loading,
             likes: Likes::default(),
@@ -415,6 +419,21 @@ impl Library {
             let source = source.ok_or_else(signed_out)?;
             Ok(songs_as_left(source, collection, version).await?.into())
         })
+    }
+
+    /// When each song in this playlist was added, in milliseconds since 1970. Those that are only
+    /// here are missing.
+    pub fn dates_in(
+        &self,
+        playlist: &Collection,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<HashMap<String, i64>, Error>> {
+        if local::get(cx).version(&playlist.uri).is_made() {
+            return Task::ready(Ok(HashMap::new()));
+        }
+        let source = self.source.clone();
+        let uri = playlist.uri.clone();
+        cx.background_spawn(async move { source.ok_or_else(signed_out)?.dates_in(uri).await })
     }
 
     /// Whether these are other songs than the ones Spotify has in this collection, and would play.

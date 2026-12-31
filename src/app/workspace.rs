@@ -394,8 +394,8 @@ impl Workspace {
             Page::Collection(collection) if self.collection_page.is_none() => {
                 let (library, playback) = (self.library.clone(), self.playback.clone());
                 let from = self.history.last().map(|Visited(page, _)| page.title());
-                let page =
-                    cx.new(|cx| CollectionPage::new(collection, from, library, playback, cx));
+                let page = cx
+                    .new(|cx| CollectionPage::new(collection, from, library, playback, window, cx));
                 cx.subscribe(&page, |this, _, _: &Back, cx| this.go_back(cx))
                     .detach();
                 self.collection_page = Some(page);

@@ -1,4 +1,5 @@
 mod artist;
+mod finder;
 
 use std::{collections::HashMap, ops::Range, sync::Arc, time::Duration};
 
@@ -20,7 +21,8 @@ use gpui_kit::{
     px, retain_all, uniform_list, white,
 };
 
-use self::artist::Artist;
+pub use self::finder::Sort;
+use self::{artist::Artist, finder::Finder};
 use super::{
     Library, artist_links, artwork,
     library_page::{message, try_again},
@@ -58,6 +60,7 @@ pub struct CollectionPage {
     from: Option<SharedString>,
     songs: Songs,
     artist: Artist,
+    finder: Finder,
     /// By position. Absent until loaded, and empty if Spotify no longer has the song.
     details: HashMap<usize, Option<Song>>,
     /// The chunks that were asked for.
@@ -82,10 +85,13 @@ impl CollectionPage {
         from: Option<SharedString>,
         library: Entity<Library>,
         playback: Entity<Playback>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         observe_song(&playback, cx);
         cx.observe(&library, Self::refresh).detach();
+        let sort = library.read(cx).sorts.get(&collection.uri).copied();
+        let finder = Finder::new(&collection, sort.unwrap_or_default(), window, cx);
         let mut this = Self {
             library,
             playback,
@@ -93,6 +99,7 @@ impl CollectionPage {
             from,
             songs: Songs::Loading,
             artist: Artist::new(),
+            finder,
             details: HashMap::new(),
             chunks: HashMap::new(),
             scroll: UniformListScrollHandle::new(),
@@ -112,10 +119,10 @@ impl CollectionPage {
             && !library.read(cx).is_heart_breaking()
             && let Some(songs) = library.read(cx).liked_songs()
         {
-            self.follow_songs(songs.clone());
+            self.follow_songs(songs.clone(), cx);
         }
         if let Some(songs) = library.read(cx).changed_songs(&self.collection) {
-            self.follow_songs(songs.clone());
+            self.follow_songs(songs.clone(), cx);
         }
         self.recognize(cx);
         cx.notify();
@@ -151,7 +158,7 @@ impl CollectionPage {
     }
 
     /// Shows other songs, and keeps the titles of those that stay.
-    fn follow_songs(&mut self, songs: Arc<[String]>) {
+    fn follow_songs(&mut self, songs: Arc<[String]>, cx: &mut Context<Self>) {
         let Songs::Ready(old) = &self.songs else {
             return;
         };
@@ -161,6 +168,7 @@ impl CollectionPage {
         self.details = moved(std::mem::take(&mut self.details), old, &songs);
         self.chunks.clear();
         self.songs = Songs::Ready(songs);
+        self.arrange(cx);
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
@@ -179,7 +187,7 @@ impl CollectionPage {
                         Songs::Failed
                     }
                 };
-                cx.notify();
+                this.arrange(cx);
             });
         });
     }
@@ -219,11 +227,13 @@ impl CollectionPage {
     }
 
     /// Plays from this song on, or pauses and resumes it if it is the current one.
-    fn play_song(&mut self, ix: usize, cx: &mut Context<Self>) {
+    fn play_song(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Songs::Ready(songs) = &self.songs else {
             return;
         };
-        let songs = songs.clone();
+        let (songs, ix) = (self.sorted_songs(ix)).unwrap_or_else(|| (songs.clone(), ix));
+        // Typing is over, so Space is for the music again.
+        window.blur(cx);
         self.playback.update(cx, |playback, cx| {
             playback.play_or_pause(songs, ix);
             cx.notify();
@@ -232,7 +242,9 @@ impl CollectionPage {
 
     fn play_all(&mut self, cx: &mut Context<Self>) {
         let differs = self.library.read(cx).has_other_songs(&self.collection, cx);
+        let sorted = self.sorted_songs(0).map(|(songs, _)| songs);
         let songs = match &self.songs {
+            _ if sorted.is_some() => sorted,
             Songs::Ready(songs) if differs => Some(songs.clone()),
             // They play as soon as they are there and this is pressed again.
             _ if differs => return,
@@ -284,7 +296,11 @@ impl CollectionPage {
             .focus_visible(move |style| style.border_2().border_color(ring))
     }
 
-    fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_header(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let collection = &self.collection;
         let theme = cx.theme();
         let radius = match collection.kind {
@@ -310,7 +326,11 @@ impl CollectionPage {
         let is_empty = matches!(&self.songs, Songs::Ready(songs) if songs.is_empty());
         let first = match &self.songs {
             // Shuffled, it could be any of them.
-            Songs::Ready(songs) if !playback.is_shuffled() => songs.first(),
+            Songs::Ready(songs) if !playback.is_shuffled() => match self.finder.order() {
+                Some(_) if self.finder.is_searching() => None,
+                Some(order) => order.first().map(|&ix| &songs[ix]),
+                None => songs.first(),
+            },
             _ => None,
         };
         v_flex()
@@ -375,7 +395,8 @@ impl CollectionPage {
                                         .dropdown_menu(move |view, window, cx| {
                                             menu.fill(view, window, cx)
                                         }),
-                                ),
+                                )
+                                .children(self.render_finder(window, cx)),
                         ),
                 ),
             )
@@ -395,14 +416,26 @@ impl CollectionPage {
             Songs::Ready(songs) if songs.is_empty() => {
                 message("No songs in here yet", cx).into_any_element()
             }
+            Songs::Ready(_) if self.finder.order().is_some_and(|order| order.is_empty()) => {
+                let text = if self.finder.is_gathering() {
+                    ""
+                } else {
+                    "No songs found"
+                };
+                message(text, cx).into_any_element()
+            }
             Songs::Ready(songs) => div()
                 .size_full()
                 // The covers line up with the header, and their hover reaches past it.
                 .px_6()
                 .child(
-                    uniform_list("songs", songs.len(), cx.processor(Self::render_rows))
-                        .size_full()
-                        .track_scroll(&self.scroll),
+                    uniform_list(
+                        "songs",
+                        self.finder.order().map_or(songs.len(), |order| order.len()),
+                        cx.processor(Self::render_rows),
+                    )
+                    .size_full()
+                    .track_scroll(&self.scroll),
                 )
                 .into_any_element(),
         }
@@ -418,6 +451,13 @@ impl CollectionPage {
             return Vec::new();
         };
         let songs = songs.clone();
+        if let Some(order) = self.finder.order().cloned() {
+            let rows = order.iter().skip(view.start).take(view.len());
+            let rows = rows.filter(|ix| **ix < songs.len());
+            return rows
+                .map(|&ix| self.render_row(ix, &songs[ix], cx).into_any_element())
+                .collect();
+        }
         self.load_details(&songs, view.clone(), cx);
         view.map(|ix| self.render_row(ix, &songs[ix], cx).into_any_element())
             .collect()
@@ -450,7 +490,7 @@ impl CollectionPage {
         let is_current = playback.is_current(uri);
         let can_play = playback.can_play() && song.is_some();
         let row = song_row(("song", ix), song, can_play, cx)
-            .on_click(cx.listener(move |this, _, _, cx| this.play_song(ix, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| this.play_song(ix, window, cx)))
             .on_hover(head_start(&self.playback, uri))
             .child(self.render_leading(ix, song, is_current, cx));
         let Some(song) = song else {
@@ -490,7 +530,7 @@ impl CollectionPage {
 }
 
 impl Render for CollectionPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let id = SharedString::from(&self.collection.uri);
         let contents = div().flex_1().min_h_0();
         let contents = if self.collection.kind == Kind::Artist {
@@ -508,7 +548,7 @@ impl Render for CollectionPage {
             .size_full()
             // Lets go of the covers when the page closes.
             .image_cache(retain_all(id.clone()))
-            .child(self.render_header(cx))
+            .child(self.render_header(window, cx))
             .child(contents)
             .with_animation(id, Animation::new(FADE), |page, shown| page.opacity(shown))
     }

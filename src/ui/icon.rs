@@ -34,6 +34,7 @@ macro_rules! glyphs {
 
 glyphs! {
     ArrowLeft => "arrow-left",
+    ArrowUpDown => "arrow-up-down",
     AudioLines => "audio-lines",
     Check => "check",
     ChevronDown => "chevron-down",
