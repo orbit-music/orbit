@@ -20,6 +20,7 @@ mod profile_editor;
 mod runtime;
 mod search;
 mod up_next;
+mod volume;
 mod word_times;
 
 use std::fmt;
@@ -43,6 +44,7 @@ pub use profile_editor::ProfileEditor;
 pub use runtime::spawn;
 pub use search::Found;
 pub use up_next::{Spot, UpNext};
+pub use volume::from_steep;
 pub use word_times::is_wide;
 
 /// Where the audio comes from. What there is to play always comes from Spotify.

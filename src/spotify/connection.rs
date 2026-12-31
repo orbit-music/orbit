@@ -12,7 +12,7 @@ use librespot_core::{
 };
 use librespot_playback::{
     config::PlayerConfig,
-    mixer::{self, Mixer, MixerConfig, NoOpVolume},
+    mixer::{Mixer, MixerConfig, NoOpVolume},
 };
 use serde::Deserialize;
 use tokio::{sync::oneshot, time::timeout};
@@ -24,6 +24,7 @@ use super::{
     output::{Inbox, Line, Output},
     player::{self, ConnectPlayer},
     runtime,
+    volume::Volume,
 };
 use crate::youtube;
 
@@ -149,9 +150,9 @@ async fn watch(session: Session, mut ended: oneshot::Sender<()>) {
 }
 
 fn open_mixer(volume: f32) -> Result<Arc<dyn Mixer>, Error> {
-    let mixer = mixer::find(None).expect("the software mixer is built in")(MixerConfig::default())?;
+    let mixer = Volume::open(MixerConfig::default())?;
     mixer.set_volume(player::to_volume(volume));
-    Ok(mixer)
+    Ok(Arc::new(mixer))
 }
 
 /// Makes the app one of the person's Spotify devices.
