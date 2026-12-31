@@ -6,6 +6,7 @@ mod controls;
 mod group;
 mod popup;
 mod profile;
+mod save_log;
 mod schema;
 mod storage;
 mod store;

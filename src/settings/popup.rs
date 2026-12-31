@@ -24,6 +24,7 @@ use super::{
     controls::controls,
     group::{Group, group_title, row},
     profile::Profile,
+    save_log::SaveLog,
     storage::{Usage, size, storage_bar},
     store::{self, get, observe_in_view},
     theme_editor::ThemeEditor,
@@ -120,6 +121,7 @@ struct Popup {
     /// How much of the bar they fill right now.
     shares: [f32; 2],
     updates: Updates,
+    log: Entity<SaveLog>,
 }
 
 impl Popup {
@@ -159,6 +161,7 @@ impl Popup {
             measuring: Task::ready(()),
             shares: [0.; 2],
             updates: Updates::Unknown,
+            log: cx.new(|_| SaveLog::new()),
         };
         this.measure(cx);
         this
@@ -571,7 +574,8 @@ impl Popup {
                     .label("Open settings.json")
                     .on_click(|_, _, cx| store::open_file(cx)),
                 cx,
-            ));
+            ))
+            .child(self.log.clone());
         groups().child(app).child(changes)
     }
 

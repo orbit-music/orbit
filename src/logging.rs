@@ -53,6 +53,17 @@ pub fn init() {
     }));
 }
 
+/// Saves everything that was written down as one file, the oldest first.
+pub fn save_to(path: &Path) -> io::Result<()> {
+    fs::write(path, collect(&config::log_folder()?)?)
+}
+
+fn collect(folder: &Path) -> io::Result<Vec<u8>> {
+    let mut notes = config::read(&folder.join(OLDER_FILE))?.unwrap_or_default();
+    notes.extend(config::read(&folder.join(FILE))?.ok_or(io::ErrorKind::NotFound)?);
+    Ok(notes)
+}
+
 struct Both {
     console: Logger,
     file: Option<Logger>,
@@ -220,6 +231,18 @@ mod tests {
             assert!(size > 0 && size <= MOST_BYTES, "{name} has {size} bytes");
         }
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 2);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn both_files_are_saved_as_one() {
+        let folder = folder("saved-log");
+        assert!(collect(&folder).is_err());
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join(FILE), "new\n").unwrap();
+        assert_eq!(collect(&folder).unwrap(), b"new\n");
+        fs::write(folder.join(OLDER_FILE), "old\n").unwrap();
+        assert_eq!(collect(&folder).unwrap(), b"old\nnew\n");
         fs::remove_dir_all(folder).unwrap();
     }
 
