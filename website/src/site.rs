@@ -1,7 +1,9 @@
 //! Puts everything the site consists of into a folder.
 
 use std::{
-    fs, io,
+    fs,
+    hash::{DefaultHasher, Hash, Hasher},
+    io,
     path::{Path, PathBuf},
 };
 
@@ -27,22 +29,25 @@ pub struct Counts {
     pub members: u64,
 }
 
-const SCRIPTS: [&str; 2] = ["site", "system"];
+const SCRIPTS: [(&str, &str); 2] = [("site", "site.js"), ("system", "system.js")];
 
 pub fn write(out: &Path, data: &Data) -> Result<(), Box<dyn std::error::Error>> {
     let assets = assets();
     fs::create_dir_all(out.join("images"))?;
     fs::create_dir_all(out.join("people"))?;
 
-    fs::write(out.join("index.html"), page::render(data).into_string())?;
-    let privacy = page::render_privacy(data).into_string();
-    fs::write(out.join(page::PRIVACY), privacy)?;
-    fs::copy(assets.join("style.css"), out.join("style.css"))?;
-    for name in SCRIPTS {
+    let mut files = vec![("style.css", fs::read_to_string(assets.join("style.css"))?)];
+    for (name, file) in SCRIPTS {
         let typescript = fs::read_to_string(assets.join(name).with_extension("ts"))?;
         let javascript =
             to_javascript(&typescript).map_err(|error| format!("{name}.ts:\n{error}"))?;
-        fs::write(out.join(name).with_extension("js"), javascript)?;
+        files.push((file, javascript));
+    }
+    let version = version(&files);
+    files.push(("index.html", page::render(data).into_string()));
+    files.push((page::PRIVACY, page::render_privacy(data).into_string()));
+    for (name, content) in &files {
+        fs::write(out.join(name), stamp(content, &version))?;
     }
     for image in fs::read_dir(assets.join("images"))? {
         let image = image?;
@@ -54,6 +59,23 @@ pub fn write(out: &Path, data: &Data) -> Result<(), Box<dyn std::error::Error>> 
         }
     }
     Ok(())
+}
+
+/// Another one whenever the style or a script is another one.
+fn version(files: &[(&str, String)]) -> String {
+    let mut hasher = DefaultHasher::new();
+    files.hash(&mut hasher);
+    format!("{:08x}", hasher.finish() as u32)
+}
+
+/// Browsers keep files for a while. With the version in the links, a new page never comes with a
+/// style or script from before.
+fn stamp(content: &str, version: &str) -> String {
+    ["style.css", "site.js", "./system.js"]
+        .iter()
+        .fold(content.to_owned(), |content, link| {
+            content.replace(&format!("\"{link}\""), &format!("\"{link}?v={version}\""))
+        })
 }
 
 /// Where the site has the picture of a person. Names on GitHub are letters, digits and hyphens.
