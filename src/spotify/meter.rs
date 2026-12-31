@@ -8,8 +8,10 @@ use std::{
 
 use librespot_playback::{NUM_CHANNELS, SAMPLE_RATE};
 
-/// How many samples are kept, about 1.5 seconds. The output plays them up to a second late.
-const KEPT: usize = 1 << 16;
+use super::crossfade::balance;
+
+/// How many samples are kept after they were heard, almost a second.
+const KEPT: usize = 1 << 15;
 
 /// Lets others see the sound while it plays. Clones are the same meter.
 #[derive(Clone, Default)]
@@ -21,6 +23,8 @@ struct Recent {
     samples: VecDeque<f32>,
     /// When the last of them will have been heard.
     ends: Option<Instant>,
+    /// How many of them are still to be heard together with a new song, and of how many.
+    crossing: (usize, usize),
 }
 
 impl Meter {
@@ -51,20 +55,39 @@ impl Meter {
             Some(ends) if ends >= now => ends,
             _ => {
                 recent.samples.clear();
+                recent.crossing = (0, 0);
                 now
             }
         };
         let samples = samples.chunks_exact(usize::from(NUM_CHANNELS));
-        recent.ends = Some(begins + length(samples.len()));
-        let mixed = samples.map(|both| (both.iter().sum::<f64>() / both.len() as f64) as f32);
+        let mut mixed = samples.map(|both| (both.iter().sum::<f64>() / both.len() as f64) as f32);
+        let (left, of) = recent.crossing;
+        let first = recent.samples.len().saturating_sub(left);
+        for (step, new) in mixed.by_ref().take(left).enumerate() {
+            let (fall, rise) = balance(1. - (left - step) as f32 / of as f32);
+            if let Some(sample) = recent.samples.get_mut(first + step) {
+                *sample = *sample * fall + new * rise;
+            }
+            recent.crossing.0 -= 1;
+        }
+        recent.ends = Some(begins + length(mixed.len()));
         recent.samples.extend(mixed);
-        let too_many = recent.samples.len().saturating_sub(KEPT);
+        let to_come = recent.ends.map_or(0, |ends| samples_in(ends - now));
+        let too_many = recent.samples.len().saturating_sub(KEPT + to_come);
         recent.samples.drain(..too_many);
+    }
+
+    /// What is added from now on belongs to another song, which is heard together with this many of
+    /// the last samples, at the end of a crossfade `of` so many.
+    pub(super) fn cross(&self, samples: usize, of: usize) {
+        let mut recent = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        recent.crossing = (samples, of);
     }
 
     /// Takes back what has not been heard yet, as the sound stops here.
     pub(super) fn cut(&self, now: Instant) {
         let mut recent = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        recent.crossing = (0, 0);
         if let Some(left) = recent
             .ends
             .and_then(|ends| ends.checked_duration_since(now))
@@ -106,6 +129,26 @@ mod tests {
         assert_eq!(at(1000)[0], 0.25);
         assert_eq!(at(1000)[9], 0.5);
         assert_eq!(at(3000), [0.; 10]);
+    }
+
+    #[test]
+    fn songs_are_seen_together_while_they_are_heard_together() {
+        let meter = Meter::default();
+        let start = Instant::now();
+        meter.add(start, &[0.5; 4000]);
+        meter.cross(1000, 1000);
+        meter.add(start, &[0.; 1000]);
+        meter.add(start, &[0.; 2000]);
+        let at = |samples: usize| {
+            let mut sound = [9.; 1];
+            meter.listen(start + length(samples), &mut sound);
+            sound[0]
+        };
+        assert_eq!(at(900), 0.5);
+        assert!((at(1500) - 0.5 * balance(0.5).0).abs() < 0.001);
+        assert!(at(1990) < 0.01);
+        assert_eq!(at(2400), 0.);
+        assert_eq!(meter.0.lock().unwrap().samples.len(), 2500);
     }
 
     #[test]

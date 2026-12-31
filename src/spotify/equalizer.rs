@@ -80,8 +80,9 @@ impl Equalizer {
     }
 
     /// Keeps a moment, as loud as it is going to be heard, from being too loud. That would crackle.
-    pub fn hold(&mut self, moment: &mut [f32; CHANNELS]) {
-        if self.rests && self.held == 1. {
+    /// A song by itself never is, unless it was changed, but two are if they are `crossing`.
+    pub fn hold(&mut self, moment: &mut [f32; CHANNELS], crossing: bool) {
+        if self.rests && !crossing && self.held == 1. {
             return;
         }
         let loudest = moment
@@ -186,7 +187,7 @@ mod tests {
             }
             let mut moment = [sample, -sample];
             equalizer.shape(&mut moment);
-            equalizer.hold(&mut moment);
+            equalizer.hold(&mut moment, false);
             assert_eq!(moment[0], -moment[1]);
             moment[0]
         })
@@ -224,8 +225,10 @@ mod tests {
         let mut moment = [0.123, -1.5];
         equalizer.follow(FLAT);
         equalizer.shape(&mut moment);
-        equalizer.hold(&mut moment);
+        equalizer.hold(&mut moment, false);
         assert_eq!(moment, [0.123, -1.5]);
+        equalizer.hold(&mut moment, true);
+        assert_eq!(moment[1], -1.);
     }
 
     #[test]

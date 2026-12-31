@@ -524,6 +524,16 @@ impl Popup {
                         cx,
                     ))
             })
+            .child(row(
+                "Crossfade",
+                "Fades the end of a song into the next one",
+                choice(
+                    [("Off", 0), ("3 s", 3), ("6 s", 6), ("12 s", 12)],
+                    settings.crossfade,
+                    |settings, seconds| settings.crossfade = seconds,
+                ),
+                cx,
+            ))
             .child(self.equalizer.clone());
         let has_saved = (self.saved.as_ref()).is_some_and(|saved| !saved.songs.is_empty());
         let storage = (source == MusicSource::YouTube || has_saved).then(|| {

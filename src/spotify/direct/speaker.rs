@@ -41,6 +41,8 @@ enum Order {
     Pause,
     Resume,
     Seek(u32),
+    /// If the song is over, what is left of it is still heard.
+    Finish,
     Stop,
 }
 
@@ -57,6 +59,7 @@ pub enum Report {
 /// Plays one song at a time. The thread ends when this is dropped.
 pub struct Speaker {
     orders: Sender<(u64, Order)>,
+    line: Line,
     position: Arc<AtomicU32>,
     /// Counts songs, to tell reports about an earlier one apart.
     song: u64,
@@ -69,13 +72,14 @@ impl Speaker {
         let (sender, reports) = unbounded_channel();
         let position = Arc::new(AtomicU32::new(0));
         let shared = position.clone();
+        let line = Line::new(volume, meter);
+        let its_line = line.clone();
         thread::Builder::new()
             .name("speaker".into())
             .spawn(move || {
-                let line = Line::new(volume);
                 Playing {
-                    output: Output::new(line.clone(), meter),
-                    line,
+                    output: Output::new(its_line.clone()),
+                    line: its_line,
                     converter: Converter::new(None),
                     song: 0,
                     decoder: None,
@@ -88,6 +92,7 @@ impl Speaker {
             .expect("the system can start threads");
         Self {
             orders,
+            line,
             position,
             song: 0,
             reports,
@@ -117,9 +122,21 @@ impl Speaker {
         self.order(Order::Seek(position));
     }
 
+    /// Whether another song comes after this one, which the end of this one fades into.
+    pub fn set_has_next(&self, has_next: bool) {
+        self.line.set_has_next(has_next);
+    }
+
+    /// Lets go of the audio device. A song that came to its end is heard to that first.
+    pub fn finish(&mut self) {
+        self.song += 1;
+        self.order(Order::Finish);
+    }
+
     /// Goes silent and lets go of the audio device.
     pub fn stop(&mut self) {
         self.song += 1;
+        self.line.hush();
         self.order(Order::Stop);
     }
 
@@ -196,9 +213,10 @@ impl Playing {
                 paused,
             } => {
                 let (decoder, position) = Decoder::begin(audio, from)?;
+                self.line.next_song();
+                self.line.go_on(decoder.length(), position);
                 self.decoder = Some(decoder);
                 self.position.store(position, Ordering::Relaxed);
-                self.line.forget();
                 if paused {
                     self.halt();
                     self.report(Report::Paused(position));
@@ -226,15 +244,21 @@ impl Playing {
             Order::Seek(position) => {
                 if let Some(decoder) = &mut self.decoder {
                     let position = decoder.seek(position)?;
-                    self.line.forget();
+                    self.line.cut();
+                    self.line.go_on(decoder.length(), position);
                     self.position.store(position, Ordering::Relaxed);
                     self.report(Report::Moved(position));
                 }
             }
-            Order::Stop => {
+            Order::Finish => {
                 self.decoder = None;
                 self.halt();
-                self.line.forget();
+                self.line.cut();
+            }
+            Order::Stop => {
+                self.decoder = None;
+                self.line.cut();
+                self.halt();
             }
         }
         Ok(())
@@ -353,6 +377,13 @@ impl Decoder {
             };
             return Ok(Some((self.milliseconds(packet.ts()), samples)));
         }
+    }
+
+    /// In milliseconds. Without one, songs just do not fade into each other.
+    fn length(&self) -> u32 {
+        let details = self.file.default_track().map(|track| &track.codec_params);
+        let length = details.and_then(|details| details.n_frames);
+        length.map_or(u32::MAX, |length| self.milliseconds(length))
     }
 
     /// Returns where it ended up.

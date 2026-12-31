@@ -66,6 +66,10 @@ pub struct Settings {
     pub sound_quality: SoundQuality,
     /// Plays quiet and loud songs equally loud.
     pub even_volume: bool,
+    /// For how many seconds the end of a song and the start of the next one are heard together, from
+    /// 0 to 12.
+    #[schemars(range(max = 12))]
+    pub crossfade: u8,
     /// Whether the levels below change how music sounds.
     pub equalizer: bool,
     /// How much louder or quieter each part is, from the bass at 60 Hz to the treble at 15 kHz, in
@@ -137,6 +141,7 @@ impl Default for Settings {
             swipe_left: SwipeAction::Like,
             sound_quality: SoundQuality::High,
             even_volume: false,
+            crossfade: 0,
             equalizer: false,
             equalizer_levels: [0; BANDS],
             themes: BTreeMap::new(),

@@ -5,6 +5,7 @@
 //! dropping what is awaited cancels it.
 
 mod connection;
+mod crossfade;
 mod direct;
 mod equalizer;
 mod images;
@@ -28,6 +29,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub use connection::{Connection, YouTubePlayers, connect};
+pub use crossfade::set_crossfade;
 pub use equalizer::{BANDS, FREQUENCIES, Levels, MOST, set_equalizer};
 pub use images::fetch as fetch_image;
 pub use library::{Collection, Credit, Kind, Library, Releases, Rights, Song, song_count};

@@ -17,7 +17,11 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
 use super::{
-    Spot, UpNext, connection::fetch_image, direct::DirectPlayer, meter::Meter, output::Line,
+    Spot, UpNext,
+    connection::fetch_image,
+    direct::DirectPlayer,
+    meter::Meter,
+    output::{self, Line},
     up_next::Follower,
 };
 
@@ -199,6 +203,7 @@ pub struct ConnectPlayer {
     engine: Arc<Engine>,
     mixer: Arc<dyn Mixer>,
     pub(super) meter: Meter,
+    line: Line,
     username: String,
 }
 
@@ -208,6 +213,7 @@ impl ConnectPlayer {
         engine: Arc<Engine>,
         mixer: Arc<dyn Mixer>,
         meter: Meter,
+        line: Line,
         username: String,
     ) -> Self {
         Self {
@@ -215,6 +221,7 @@ impl ConnectPlayer {
             engine,
             mixer,
             meter,
+            line,
             username,
         }
     }
@@ -248,15 +255,19 @@ impl ConnectPlayer {
     }
 
     pub fn toggle_play(&self) {
+        // Between two songs, the player has nothing to pause.
+        self.line.hush();
         self.send(self.device.play_pause());
     }
 
     pub fn next(&self) {
+        self.line.hush();
         self.send(self.device.next());
     }
 
     /// Goes back a track, or to the start of this one if it has been playing for a bit.
     pub fn previous(&self) {
+        self.line.hush();
         self.send(self.device.prev());
     }
 
@@ -379,22 +390,21 @@ pub(super) fn events(mut source: PlayerEventChannel, session: Session, line: Lin
     let (sender, events) = mpsc::unbounded_channel();
     tokio::spawn(async move {
         let mut follower = Follower::default();
+        let mut line_follower = output::Follower::new(line.clone());
         while let Some(event) = source.recv().await {
+            line_follower.follow(&event);
             if let Some(up_next) = follower.follow(&event) {
+                line.set_has_next(up_next.has_songs());
                 let _ = sender.send(Event::UpNext(up_next));
             }
             if let PlayerEvent::TrackChanged { audio_item } = &event {
                 send_cover(audio_item, &sender, &session);
             }
-            match &event {
-                PlayerEvent::EndOfTrack { .. } => line.end(),
-                PlayerEvent::Loading { .. }
-                | PlayerEvent::TrackChanged { .. }
-                | PlayerEvent::Seeked { .. }
-                | PlayerEvent::Stopped { .. } => line.forget(),
-                _ => {}
-            }
-            if let Some(event) = translate(event, line.behind())
+            let behind = match &event {
+                PlayerEvent::PositionCorrection { .. } => line.waiting(),
+                _ => line.behind(),
+            };
+            if let Some(event) = translate(event, behind)
                 && sender.send(event).is_err()
             {
                 break;
@@ -443,9 +453,11 @@ fn translate(event: PlayerEvent, behind: Duration) -> Option<Event> {
         PlayerEvent::Paused { position_ms, .. } => Event::Paused {
             position: heard(position_ms),
         },
-        PlayerEvent::Seeked { position_ms, .. }
-        | PlayerEvent::PositionCorrection { position_ms, .. } => Event::Moved {
+        PlayerEvent::Seeked { position_ms, .. } => Event::Moved {
             position: seconds(position_ms),
+        },
+        PlayerEvent::PositionCorrection { position_ms, .. } => Event::Moved {
+            position: heard(position_ms),
         },
         PlayerEvent::Stopped { .. } | PlayerEvent::SessionDisconnected { .. } => Event::Stopped,
         PlayerEvent::VolumeChanged { volume } => {

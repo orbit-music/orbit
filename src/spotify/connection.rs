@@ -1,6 +1,9 @@
 //! Connecting with a login: who it belongs to, and a player.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, PoisonError},
+    time::Duration,
+};
 
 use librespot_connect::{ConnectConfig, Spirc};
 use librespot_core::{
@@ -18,7 +21,7 @@ use super::{
     Error, Events, Library, Login, MusicSource, Obstacle, Player, ProfileEditor, Sound,
     direct::DirectPlayer,
     meter::Meter,
-    output::{Line, Output},
+    output::{Inbox, Line, Output},
     player::{self, ConnectPlayer},
     runtime,
 };
@@ -156,7 +159,9 @@ async fn start_player(
     volume: f32,
 ) -> Result<(Player, Events), Error> {
     let mixer = open_mixer(volume)?;
-    let (meter, line) = (Meter::default(), Line::new(mixer.get_soft_volume()));
+    let meter = Meter::default();
+    let line = Line::new(mixer.get_soft_volume(), meter.clone());
+    let inbox = Inbox::default();
     let engine = librespot_playback::player::Player::new(
         PlayerConfig {
             bitrate: sound.quality.into(),
@@ -167,11 +172,16 @@ async fn start_player(
         // The line applies it instead, as the player is half a second ahead of what is heard.
         Box::new(NoOpVolume),
         {
-            let (line, meter) = (line.clone(), meter.clone());
-            move || Box::new(Output::new(line, meter))
+            let (line, inbox) = (line.clone(), inbox.clone());
+            move || Box::new(Output::following(line, inbox))
         },
     );
-    let events = player::events(engine.get_player_event_channel(), session.clone(), line);
+    *inbox.lock().unwrap_or_else(PoisonError::into_inner) = Some(engine.get_player_event_channel());
+    let events = player::events(
+        engine.get_player_event_channel(),
+        session.clone(),
+        line.clone(),
+    );
 
     let device = ConnectConfig {
         name: crate::NAME.into(),
@@ -201,6 +211,7 @@ async fn start_player(
             engine,
             mixer,
             meter,
+            line,
             session.username(),
         )),
         events,

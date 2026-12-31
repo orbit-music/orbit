@@ -13,7 +13,7 @@ use crate::{
     onboarding::{Onboarding, Stage},
     player::{Keeper, Playback},
     settings,
-    spotify::set_equalizer,
+    spotify::{set_crossfade, set_equalizer},
     youtube,
 };
 
@@ -80,9 +80,11 @@ impl Windows {
         let playback = cx.new(|_| Playback::new(Memory::load().listening, sound));
         youtube::set_limit(settings::get(cx).saved_songs_gb);
         set_equalizer(settings::get(cx).levels());
+        set_crossfade(settings::get(cx).crossfade);
         settings::observe_in_view(cx, |this, cx| {
             youtube::set_limit(settings::get(cx).saved_songs_gb);
             set_equalizer(settings::get(cx).levels());
+            set_crossfade(settings::get(cx).crossfade);
             let source = settings::get(cx).music_from;
             this.account
                 .update(cx, |account, cx| account.choose_source(source, cx));

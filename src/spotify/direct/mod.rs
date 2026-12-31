@@ -250,9 +250,13 @@ impl Director {
                 self.paused = !self.paused;
                 match (&self.audio, self.paused) {
                     // Remembered for when the audio arrives.
-                    (None, true) => self.send(Event::Paused {
-                        position: seconds(self.from),
-                    }),
+                    (None, true) => {
+                        // The last song may still be heard.
+                        self.speaker.stop();
+                        self.send(Event::Paused {
+                            position: seconds(self.from),
+                        });
+                    }
                     (None, false) => self.send(Event::Loading {
                         position: seconds(self.from),
                     }),
@@ -372,7 +376,7 @@ impl Director {
             }),
             Report::Ended => match (&self.audio, self.queue.repeat) {
                 (Some(audio), Repeat::One) => self.speaker.play(audio.clone(), 0, false),
-                _ => self.advance(),
+                _ => self.go_on(),
             },
             Report::Failed(problem) => {
                 if let Some(uri) = self.queue.current() {
@@ -397,15 +401,22 @@ impl Director {
     }
 
     fn advance(&mut self) {
+        self.speaker.stop();
+        self.go_on();
+    }
+
+    /// Goes on with the next song. If the last one came to its end, what is left of it is still
+    /// heard.
+    fn go_on(&mut self) {
         if self.queue.advance() {
-            self.load(0);
+            self.get(0);
         } else {
             self.stop();
         }
     }
 
     fn stop(&mut self) {
-        self.speaker.stop();
+        self.speaker.finish();
         self.coming = None;
         self.ahead = None;
         self.pointed = None;
@@ -414,16 +425,22 @@ impl Director {
     }
 
     fn tell_what_is_next(&self) {
-        self.send(Event::UpNext(self.queue.up_next()));
+        let up_next = self.queue.up_next();
+        self.speaker.set_has_next(up_next.has_songs());
+        self.send(Event::UpNext(up_next));
     }
 
-    /// Gets the current song and plays it from there on once it arrives, in milliseconds.
+    /// Stops, gets the current song, and plays it from there on once it arrives, in milliseconds.
     fn load(&mut self, from: u32) {
+        self.speaker.stop();
+        self.get(from);
+    }
+
+    fn get(&mut self, from: u32) {
         let Some(uri) = self.queue.current().map(str::to_owned) else {
             return self.stop();
         };
         self.tell_what_is_next();
-        self.speaker.stop();
         self.audio = None;
         self.from = from;
         self.paused = false;

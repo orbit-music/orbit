@@ -16,6 +16,12 @@ pub struct UpNext {
     pub upcoming: Vec<String>,
 }
 
+impl UpNext {
+    pub fn has_songs(&self) -> bool {
+        !self.queued.is_empty() || !self.upcoming.is_empty()
+    }
+}
+
 /// One of the songs to come, by its place in the list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Spot {
