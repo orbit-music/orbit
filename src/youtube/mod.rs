@@ -4,17 +4,17 @@
 //! [yt-dlp](https://github.com/yt-dlp/yt-dlp), which the app downloads once the person agrees:
 //! YouTube changes how that works all the time.
 
+mod audio;
 mod cache;
 mod download;
 mod install;
 mod search;
 
-use std::{fmt, sync::Arc};
+use std::fmt;
 
-pub use cache::{
-    SavedSongs, clear as clear_saved, forget, get as saved, keep as keep_saved, set_limit,
-};
-pub use download::is_available;
+pub use audio::{Audio, Progress as Arrival, Reader};
+pub use cache::{SavedSongs, clear as clear_saved, forget, keep as keep_saved, set_limit};
+pub use download::{is_available, warm_up};
 pub use install::{Problem, Progress, install, installed, keep_up_to_date, megabytes, remove};
 pub use search::Wanted;
 
@@ -22,7 +22,7 @@ pub use search::Wanted;
 #[cfg(windows)]
 const NO_WINDOW: u32 = 0x0800_0000;
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Error {
     /// YouTube has nothing that is surely this song.
     NotFound,
@@ -44,14 +44,19 @@ impl fmt::Display for Error {
     }
 }
 
-/// The whole song as an MP4 file with AAC audio. It is saved under `key` for the next time.
-pub async fn audio(key: &str, wanted: &Wanted) -> Result<Arc<[u8]>, Error> {
-    if let Some(audio) = cache::get(key).await {
+/// The song if it was saved before.
+pub async fn saved(key: &str) -> Option<Audio> {
+    cache::get(key).await.map(Audio::whole)
+}
+
+/// The song, once it can begin. The rest of it may still be on its way, and is saved under `key`
+/// for the next time.
+pub async fn audio(key: &str, wanted: &Wanted) -> Result<Audio, Error> {
+    if let Some(audio) = saved(key).await {
         return Ok(audio);
     }
+    let early = download::prepare()?;
     let video = search::find(wanted).await?;
     log::info!("Playing \"{}\" from YouTube video {video}", wanted.title);
-    let audio = download::audio(&video).await?;
-    cache::put(key, audio.clone()).await;
-    Ok(audio)
+    download::audio(early, &video, key).await
 }

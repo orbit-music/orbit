@@ -4,6 +4,7 @@ use std::{collections::HashSet, sync::LazyLock, time::Duration};
 
 use reqwest::Client;
 use serde_json::{Value, json};
+use tokio::task::JoinHandle;
 
 use super::Error;
 
@@ -53,15 +54,35 @@ struct Candidate {
 
 /// The ID of the video.
 pub async fn find(wanted: &Wanted) -> Result<String, Error> {
-    for query in queries(wanted) {
-        if let Some(found) = best(wanted, search(&query).await?) {
+    let mut queries = queries(wanted).into_iter();
+    let first = queries.next().unwrap_or_default();
+    if let Some(found) = best(wanted, search(&first).await?) {
+        return Ok(found.video);
+    }
+    // The first one is nearly always enough. The others are asked at the same time.
+    let others: Vec<_> = queries
+        .map(|query| Asking(tokio::spawn(async move { search(&query).await })))
+        .collect();
+    for mut other in others {
+        let results = (&mut other.0).await;
+        let results = results.map_err(|error| Error::Failed(error.to_string()))??;
+        if let Some(found) = best(wanted, results) {
             return Ok(found.video);
         }
     }
     Err(Error::NotFound)
 }
 
-/// What to search for, one after the other until the song is among the results.
+/// Stops asking once the answer does not matter any more.
+struct Asking(JoinHandle<Result<Vec<Candidate>, Error>>);
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// What to search for until the song is among the results, the most promising first.
 ///
 /// For "Someone (Old Name)" YouTube can leave out the very song, but it finds it with either name.
 fn queries(wanted: &Wanted) -> Vec<String> {

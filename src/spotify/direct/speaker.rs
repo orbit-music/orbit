@@ -1,13 +1,14 @@
 //! Decodes audio and plays it, on a thread of its own.
 
 use std::{
-    io::{Cursor, ErrorKind},
+    io::ErrorKind,
     sync::{
         Arc,
         atomic::{AtomicU32, Ordering},
         mpsc::{self, Receiver, Sender, TryRecvError},
     },
     thread,
+    time::Duration,
 };
 
 use librespot_playback::{
@@ -27,14 +28,24 @@ use symphonia::{
 };
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
-use crate::spotify::{
-    meter::Meter,
-    output::{Line, Output},
+use crate::{
+    spotify::{
+        meter::Meter,
+        output::{Line, Output},
+    },
+    youtube::{Arrival, Audio, Reader},
 };
+
+/// How many bytes have to be there to go on. Decoding a moment reads fewer than this.
+const NEEDED: u64 = 32 * 1024;
+/// The same for going to another place in the song, since its byte is only estimated.
+const NEEDED_AROUND: u64 = 256 * 1024;
+/// How long to wait for more of the song before looking for new orders.
+const SOON: Duration = Duration::from_millis(10);
 
 enum Order {
     Play {
-        audio: Arc<[u8]>,
+        audio: Audio,
         from: u32,
         paused: bool,
     },
@@ -52,6 +63,8 @@ pub enum Report {
     Playing(u32),
     Paused(u32),
     Moved(u32),
+    /// The rest of the song did not arrive yet. It goes on by itself.
+    Waiting(u32),
     Ended,
     Failed(String),
 }
@@ -83,7 +96,9 @@ impl Speaker {
                     converter: Converter::new(None),
                     song: 0,
                     decoder: None,
+                    jump: None,
                     running: false,
+                    waiting: false,
                     position: shared,
                     reports: sender,
                 }
@@ -100,7 +115,7 @@ impl Speaker {
     }
 
     /// Begins at the position `from`, in milliseconds.
-    pub fn play(&mut self, audio: Arc<[u8]>, from: u32, paused: bool) {
+    pub fn play(&mut self, audio: Audio, from: u32, paused: bool) {
         self.song += 1;
         self.position.store(from, Ordering::Relaxed);
         self.order(Order::Play {
@@ -162,6 +177,14 @@ impl Speaker {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Jump {
+    /// In milliseconds.
+    to: u32,
+    /// Whether to begin at the start if there is no such place.
+    or_start: bool,
+}
+
 /// The thread's side.
 struct Playing {
     output: Output,
@@ -169,7 +192,11 @@ struct Playing {
     converter: Converter,
     song: u64,
     decoder: Option<Decoder>,
+    /// Where to go once that part of the song is there.
+    jump: Option<Jump>,
     running: bool,
+    /// Whether nothing is heard because the song did not arrive yet.
+    waiting: bool,
     position: Arc<AtomicU32>,
     reports: UnboundedSender<(u64, Report)>,
 }
@@ -212,14 +239,19 @@ impl Playing {
                 from,
                 paused,
             } => {
-                let (decoder, position) = Decoder::begin(audio, from)?;
+                let decoder = Decoder::new(audio)?;
                 self.line.next_song();
-                self.line.go_on(decoder.length(), position);
+                self.line.go_on(decoder.length(), from);
                 self.decoder = Some(decoder);
-                self.position.store(position, Ordering::Relaxed);
+                self.position.store(from, Ordering::Relaxed);
+                self.jump = (from > 0).then_some(Jump {
+                    to: from,
+                    or_start: true,
+                });
+                self.try_jump(Duration::ZERO)?;
                 if paused {
                     self.halt();
-                    self.report(Report::Paused(position));
+                    self.report(Report::Paused(self.position()));
                 } else {
                     self.start()?;
                 }
@@ -242,12 +274,22 @@ impl Playing {
                 }
             }
             Order::Seek(position) => {
-                if let Some(decoder) = &mut self.decoder {
-                    let position = decoder.seek(position)?;
+                if self.decoder.is_some() {
                     self.line.cut();
-                    self.line.go_on(decoder.length(), position);
                     self.position.store(position, Ordering::Relaxed);
-                    self.report(Report::Moved(position));
+                    self.jump = Some(Jump {
+                        to: position,
+                        or_start: false,
+                    });
+                    let was_waiting = self.waiting;
+                    self.waiting = !self.try_jump(Duration::ZERO)? && self.running;
+                    self.report(if self.waiting {
+                        Report::Waiting(position)
+                    } else if was_waiting {
+                        Report::Playing(self.position())
+                    } else {
+                        Report::Moved(self.position())
+                    });
                 }
             }
             Order::Finish => {
@@ -267,21 +309,68 @@ impl Playing {
     fn start(&mut self) -> Result<(), String> {
         self.output.start().map_err(|error| error.to_string())?;
         self.running = true;
-        self.report(Report::Playing(self.position()));
+        self.waiting = self.jump.is_some();
+        self.report(if self.waiting {
+            Report::Waiting(self.position())
+        } else {
+            Report::Playing(self.position())
+        });
         Ok(())
+    }
+
+    /// Goes to where the song is to go on, if there is such a place and it arrives in time. Returns
+    /// whether the song can go on.
+    fn try_jump(&mut self, patience: Duration) -> Result<bool, String> {
+        let (Some(jump), Some(decoder)) = (self.jump, &mut self.decoder) else {
+            return Ok(true);
+        };
+        if !decoder.reaches(jump.to, patience)? {
+            return Ok(false);
+        }
+        self.jump = None;
+        let position = match decoder.seek(jump.to) {
+            Ok(position) => position,
+            Err(_) if jump.or_start => {
+                *decoder = Decoder::new(decoder.arrival.audio().clone())?;
+                0
+            }
+            Err(problem) => return Err(problem),
+        };
+        self.line.go_on(decoder.length(), position);
+        self.position.store(position, Ordering::Relaxed);
+        Ok(true)
     }
 
     fn halt(&mut self) {
         self.running = false;
+        self.waiting = false;
         if let Err(error) = self.output.stop() {
             log::warn!("Could not close the audio output: {error}");
         }
     }
 
-    /// Returns once the output has room for more.
+    /// Returns once the output has room for more, or soon if the song did not arrive yet.
     fn play_some(&mut self) -> Result<(), String> {
+        if !self.try_jump(SOON)? {
+            return Ok(());
+        }
         let Some(decoder) = &mut self.decoder else {
             self.running = false;
+            return Ok(());
+        };
+        if !decoder.can_go_on(SOON)? {
+            // What was decoded before is still heard.
+            if !self.waiting && self.line.waiting().is_zero() {
+                self.waiting = true;
+                self.report(Report::Waiting(self.position()));
+            }
+            return Ok(());
+        }
+        if self.waiting {
+            self.waiting = false;
+            self.report(Report::Playing(self.position()));
+        }
+        let Some(decoder) = &mut self.decoder else {
             return Ok(());
         };
         let Some((position, samples)) = decoder.next()? else {
@@ -313,25 +402,17 @@ struct Decoder {
     decoder: AacDecoder,
     track: u32,
     time_base: TimeBase,
+    arrival: Arrival,
 }
 
 impl Decoder {
-    /// Goes to this position, or to the start if there is no such place. Returns which it is.
-    fn begin(audio: Arc<[u8]>, from: u32) -> Result<(Self, u32), String> {
-        let mut decoder = Self::new(audio.clone())?;
-        if from == 0 {
-            return Ok((decoder, 0));
-        }
-        match decoder.seek(from) {
-            Ok(position) => Ok((decoder, position)),
-            Err(_) => Ok((Self::new(audio)?, 0)),
-        }
-    }
-
-    fn new(audio: Arc<[u8]>) -> Result<Self, String> {
-        let source = MediaSourceStream::new(Box::new(Cursor::new(audio)), Default::default());
+    /// The beginning of the audio has to be there.
+    fn new(audio: Audio) -> Result<Self, String> {
+        let (reader, arrival) = Reader::new(audio);
+        let source = MediaSourceStream::new(Box::new(reader), Default::default());
         let file = IsoMp4Reader::try_new(source, &FormatOptions::default())
             .map_err(|error| error.to_string())?;
+        arrival.allow_seeking();
         let track = file.default_track().ok_or("the file has no audio")?;
         let details = &track.codec_params;
         let rate = details.sample_rate.unwrap_or(SAMPLE_RATE);
@@ -344,7 +425,21 @@ impl Decoder {
             track: track.id,
             time_base: details.time_base.unwrap_or(TimeBase::new(1, rate)),
             file,
+            arrival,
         })
+    }
+
+    /// Whether the next samples arrive in time.
+    fn can_go_on(&self, patience: Duration) -> Result<bool, String> {
+        self.arrival.has_next(NEEDED, patience)
+    }
+
+    /// Whether the song arrives up to this position in time.
+    fn reaches(&self, position: u32, patience: Duration) -> Result<bool, String> {
+        let audio = self.arrival.audio();
+        let share = f64::from(position) / f64::from(self.length().max(1));
+        let byte = (audio.size() as f64 * share.min(1.)) as u64;
+        audio.has(byte + NEEDED_AROUND, patience)
     }
 
     /// The next samples and their position, or nothing at the end.

@@ -28,7 +28,7 @@ use super::{
     meter::Meter,
     player::{milliseconds, seconds, send_cover, to_volume, track},
 };
-use crate::youtube::{self, Wanted};
+use crate::youtube::{self, Audio, Wanted};
 
 /// Going back restarts a song that has played for longer than this.
 const RESTART_AFTER: u32 = 3000;
@@ -77,6 +77,7 @@ impl DirectPlayer {
             prepared: HashSet::new(),
             restrained_until: None,
             audio: None,
+            is_whole: false,
             from: 0,
             paused: false,
             failures: 0,
@@ -148,7 +149,7 @@ enum Arrival {
     /// The songs of what was asked for, which one to begin with, and which come next if they are
     /// shuffled.
     Songs(Arc<[String]>, Option<usize>, PlayOptions, Vec<String>),
-    Audio(Arc<[u8]>),
+    Audio(Audio),
 }
 
 enum Problem {
@@ -159,15 +160,29 @@ enum Problem {
 /// A song on its way to the disk.
 struct Fetch {
     uri: String,
-    work: Work<Arc<[u8]>>,
+    work: Work<Audio>,
+    /// There once it could be played, which is before all of it is.
+    audio: Option<Audio>,
 }
 
-/// Waits forever if there is nothing to wait for.
-async fn finish(fetch: &mut Option<Fetch>) -> Result<Arc<[u8]>, Problem> {
-    match fetch {
-        Some(fetch) => (&mut fetch.work).await,
-        None => std::future::pending().await,
+impl Fetch {
+    /// Waits until the song can be played.
+    async fn begin(&mut self) -> Result<Audio, Problem> {
+        if let Some(audio) = &self.audio {
+            return Ok(audio.clone());
+        }
+        let audio = (&mut self.work).await?;
+        Ok(self.audio.insert(audio).clone())
     }
+}
+
+/// Waits until the song is on the disk, or forever if there is none.
+async fn finish(fetch: &mut Option<Fetch>) -> Result<(), Problem> {
+    let Some(fetch) = fetch else {
+        return std::future::pending().await;
+    };
+    let audio = fetch.begin().await?;
+    audio.finished().await.map_err(Problem::YouTube)
 }
 
 /// Decides what plays.
@@ -188,7 +203,9 @@ struct Director {
     /// Nothing is got early until then.
     restrained_until: Option<Instant>,
     /// The current song's, for playing it again.
-    audio: Option<Arc<[u8]>>,
+    audio: Option<Audio>,
+    /// Whether nothing of it is on its way any more.
+    is_whole: bool,
     /// Where the current song begins once its audio is there, in milliseconds.
     from: u32,
     paused: bool,
@@ -208,6 +225,15 @@ impl Director {
                 {
                     self.coming = None;
                     self.receive(arrival);
+                }
+                result = async { self.audio.as_ref().expect("checked below").finished().await },
+                    if self.audio.is_some() && !self.is_whole =>
+                {
+                    if let Err(problem) = result {
+                        log::warn!("Only a part of the song arrived: {problem}");
+                    }
+                    self.is_whole = true;
+                    self.look_ahead();
                 }
                 result = finish(&mut self.ahead) => {
                     let fetch = self.ahead.take();
@@ -340,7 +366,7 @@ impl Director {
             Ok(Arrival::Audio(audio)) => {
                 self.speaker.play(audio.clone(), self.from, self.paused);
                 self.audio = Some(audio);
-                self.look_ahead();
+                self.is_whole = false;
             }
             Err(Problem::Spotify(error)) => {
                 let nothing = self.queue.current().is_none();
@@ -372,6 +398,9 @@ impl Director {
                 position: seconds(position),
             }),
             Report::Moved(position) => self.send(Event::Moved {
+                position: seconds(position),
+            }),
+            Report::Waiting(position) => self.send(Event::Loading {
                 position: seconds(position),
             }),
             Report::Ended => match (&self.audio, self.queue.repeat) {
@@ -450,12 +479,12 @@ impl Director {
             let item = describe(&session, &uri).await?;
             let wanted = wanted(&item);
             send_cover(&item, &events, &session);
-            // Shown right away, since the audio takes some seconds.
+            // Shown right away, since the audio takes a moment.
             let _ = events.send(Event::Track(track(item)));
             let position = seconds(from);
             let _ = events.send(Event::Loading { position });
             let audio = match under_way {
-                Some(work) => work.await?,
+                Some(mut fetch) => fetch.begin().await?,
                 None => youtube::audio(key(&uri), &wanted)
                     .await
                     .map_err(Problem::YouTube)?,
@@ -465,19 +494,23 @@ impl Director {
     }
 
     /// The song's audio if it is on its way already. What else is and no longer matters is stopped.
-    fn take_fetch(&mut self, uri: &str) -> Option<Work<Arc<[u8]>>> {
+    fn take_fetch(&mut self, uri: &str) -> Option<Fetch> {
         let ahead = self.ahead.take_if(|fetch| fetch.uri == uri);
         let pointed = self.pointed.take().filter(|fetch| fetch.uri == uri);
         let queue = &self.queue;
         self.ahead
             .take_if(|fetch| queue.upcoming(AHEAD).all(|next| next != fetch.uri));
-        ahead.or(pointed).map(|fetch| fetch.work)
+        ahead.or(pointed)
     }
 
     /// Gets the next songs early, one at a time.
     fn look_ahead(&mut self) {
-        // Until the current song is there, it matters more.
-        if self.audio.is_none() || self.is_restrained() || self.queue.repeat == Repeat::One {
+        // Until all of the current song is there, it matters more.
+        if self.audio.is_none()
+            || !self.is_whole
+            || self.is_restrained()
+            || self.queue.repeat == Repeat::One
+        {
             return;
         }
         let under_way = self.ahead.as_ref().map(|fetch| fetch.uri.as_str());
@@ -507,10 +540,14 @@ impl Director {
                     .map_err(Problem::YouTube)
             }
         });
-        Fetch { uri, work }
+        Fetch {
+            uri,
+            work,
+            audio: None,
+        }
     }
 
-    fn prepared(&mut self, fetch: Option<Fetch>, result: Result<Arc<[u8]>, Problem>) {
+    fn prepared(&mut self, fetch: Option<Fetch>, result: Result<(), Problem>) {
         if let Err(Problem::YouTube(youtube::Error::Refused)) = result {
             log::warn!("YouTube refused a song, so none are prepared for a while");
             self.restrained_until = Some(Instant::now() + RESTRAINT);

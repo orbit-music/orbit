@@ -41,7 +41,7 @@ version = "3.7"
 [dependencies.reqwest]
 version = "0.12"
 default-features = false
-features = ["native-tls"]
+features = ["gzip", "native-tls"]
 
 [dependencies.rodio]
 version = "0.21"
@@ -71,7 +71,7 @@ features = ["aac", "isomp4"]
 
 [dependencies.tokio]
 version = "1"
-features = ["macros", "process", "rt-multi-thread", "sync", "time"]
+features = ["io-util", "macros", "process", "rt-multi-thread", "sync", "time"]
 
 [dependencies.unicode-normalization]
 version = "0.1"

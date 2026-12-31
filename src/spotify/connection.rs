@@ -64,7 +64,10 @@ impl YouTubePlayers {
         if !youtube::is_available() {
             return Ok(Err(Obstacle::NeedsDownloader));
         }
-        tokio::spawn(youtube::keep_up_to_date());
+        tokio::spawn(async {
+            youtube::warm_up().await;
+            youtube::keep_up_to_date().await;
+        });
         let mixer = open_mixer(volume)?;
         let (player, events) = DirectPlayer::new(self.session.clone(), self.library.clone(), mixer);
         Ok(Ok((Player::Direct(player), events)))

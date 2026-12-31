@@ -3,10 +3,7 @@
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    sync::{
-        Arc,
-        atomic::{AtomicU32, Ordering},
-    },
+    sync::atomic::{AtomicU32, Ordering},
     time::SystemTime,
 };
 
@@ -50,7 +47,7 @@ fn folder() -> io::Result<PathBuf> {
     Ok(config::cache_folder()?.join("songs"))
 }
 
-pub async fn get(key: &str) -> Option<Arc<[u8]>> {
+pub async fn get(key: &str) -> Option<Vec<u8>> {
     let path = path(key)?;
     spawn_blocking(move || {
         let audio = config::read(&path)
@@ -61,13 +58,13 @@ pub async fn get(key: &str) -> Option<Arc<[u8]>> {
         if let Err(error) = file.and_then(|file| file.set_modified(SystemTime::now())) {
             log::warn!("Could not mark a saved song as played: {error}");
         }
-        Some(audio.into())
+        Some(audio)
     })
     .await
     .ok()?
 }
 
-pub async fn put(key: &str, audio: Arc<[u8]>) {
+pub async fn put(key: &str, audio: Vec<u8>) {
     let Some(path) = path(key) else { return };
     let saved = spawn_blocking(move || {
         config::write(&path, &audio)?;
