@@ -17,9 +17,12 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
     cx.on_action(|_: &Minimize, cx| {
         let window = cx.active_window().or(cx.windows().first().copied());
-        if let Some(window) = window {
-            let _ = window.update(cx, |_, window, _| window.minimize_window());
-        }
+        // The window is still busy with the shortcut that asked for this.
+        cx.defer(move |cx| {
+            if let Some(window) = window {
+                let _ = window.update(cx, |_, window, _| window.minimize_window());
+            }
+        });
     });
     cx.set_menus([
         Menu::new(NAME).items([
