@@ -8,6 +8,7 @@ use gpui_kit::{
 use super::{memory::Memory, put_away::put_away, workspace::Workspace};
 use crate::{
     account::Account,
+    history::History,
     library::Library,
     onboarding::{Onboarding, Stage},
     player::{Keeper, Playback},
@@ -24,6 +25,7 @@ struct Windows {
     library: Entity<Library>,
     account: Entity<Account>,
     onboarding: Entity<Onboarding>,
+    history: Entity<History>,
     _keeper: Entity<Keeper>,
     /// The window on screen, and what it is for.
     current: Option<(Stage, AnyWindowHandle)>,
@@ -100,12 +102,14 @@ impl Windows {
         let onboarding = cx.new(|cx| Onboarding::new(account.clone(), cx));
         cx.observe(&onboarding, |this, _, cx| this.follow(cx))
             .detach();
+        let history = cx.new(|cx| History::new(library.clone(), playback.clone(), cx));
         let keeper = cx.new(|cx| Keeper::new(playback.clone(), cx));
         Self {
             playback,
             library,
             account,
             onboarding,
+            history,
             _keeper: keeper,
             current: None,
             opening: false,
@@ -164,10 +168,10 @@ impl Windows {
             return cx.spawn(async move |_, _| Ok(opened.await?.0));
         }
         let (account, library) = (self.account.clone(), self.library.clone());
-        let playback = self.playback.clone();
+        let (playback, history) = (self.playback.clone(), self.history.clone());
         let opened = gpui_kit::open_window(options, cx, |window, cx| {
             window.on_window_should_close(cx, |window, cx| !put_away(window, cx));
-            cx.new(|cx| Workspace::new(account, library, playback, window, cx))
+            cx.new(|cx| Workspace::new(account, library, playback, history, window, cx))
         });
         cx.spawn(async move |_, _| Ok(opened.await?.0))
     }

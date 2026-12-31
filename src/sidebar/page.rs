@@ -11,16 +11,13 @@ pub enum Page {
     Settings,
     MyWeek,
     History,
-    ListenTogether,
     /// A playlist, album or artist. Only playlists have a row.
     Collection(Collection),
 }
 
 impl Page {
     pub const MAIN: [Page; 4] = [Page::Home, Page::Search, Page::Library, Page::Settings];
-    /// Off until the pages in `MORE` exist.
-    pub const SHOW_MORE: bool = false;
-    pub const MORE: [Page; 3] = [Page::MyWeek, Page::History, Page::ListenTogether];
+    pub const MORE: [Page; 2] = [Page::MyWeek, Page::History];
 
     pub fn title(&self) -> SharedString {
         match self {
@@ -30,7 +27,6 @@ impl Page {
             Page::Settings => "Settings",
             Page::MyWeek => "My Week",
             Page::History => "History",
-            Page::ListenTogether => "Listen Together",
             Page::Collection(collection) => return (&collection.name).into(),
         }
         .into()
@@ -44,7 +40,6 @@ impl Page {
             Page::Settings => Glyph::Settings,
             Page::MyWeek => Glyph::Sparkles,
             Page::History => Glyph::History,
-            Page::ListenTogether => Glyph::Users,
             Page::Collection(collection) => library::glyph(collection),
         }
     }

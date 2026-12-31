@@ -180,10 +180,8 @@ impl Sidebar {
                             .bg(cx.theme().sidebar_accent),
                     )
                     .children(self.render_rows(Page::MAIN, expansion, cx))
-                    .when(Page::SHOW_MORE, |this| {
-                        this.child(heading("More", expansion, cx))
-                            .children(self.render_rows(Page::MORE, expansion, cx))
-                    })
+                    .child(heading("More", expansion, cx))
+                    .children(self.render_rows(Page::MORE, expansion, cx))
                     .when(signed_in || loading, |this| {
                         this.child(
                             heading("Playlists", expansion, cx)

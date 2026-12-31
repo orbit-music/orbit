@@ -31,11 +31,11 @@ pub use artwork::artwork;
 pub use card::{CARD_PADDING, card, card_skeleton, columns};
 pub use collection_page::{Back, CollectionPage};
 pub use edits::Deleted;
-pub use library_page::{LibraryPage, OUT_OF_REACH, Open, Tab, message, try_again};
+pub use library_page::{LibraryPage, OUT_OF_REACH, Open, Tab, message, sign_in_first, try_again};
 pub use like_button::{heart, like_label, song_like, with_effect};
 pub use links::{artist_links, credit_link};
 pub use menus::{Batch, CollectionMenu, Place, SongMenu, clear_queue, playlist_items, unqueue};
-pub use more_button::song_length;
+pub use more_button::{row_end, song_length};
 pub use notice::{Notice, say, say_tip, say_with_undo};
 pub use song_row::{
     SONG_ROW, head_start, names_skeleton, song_album, song_cover, song_names, song_row,

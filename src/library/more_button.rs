@@ -1,5 +1,5 @@
 use gpui_kit::{
-    App, Div, Interactivity, SharedString, StyleRefinement, Window,
+    App, Div, Interactivity, Pixels, SharedString, StyleRefinement, Window,
     base::{Button as Pressable, Selectable},
     component::{ActiveTheme, Icon, menu::DropdownMenu},
     div,
@@ -13,9 +13,20 @@ use crate::{
     ui::{Glyph, timestamp},
 };
 
-/// The length of a song at the end of its row. Under the pointer, the button for the song's menu
-/// takes its place.
+/// The length of a song at the end of its row.
 pub fn song_length(song: &Song, menu: SongMenu, cx: &App) -> impl IntoElement + use<> {
+    // Enough for ten minutes and more. The rare longer ones take what they need.
+    row_end(timestamp(song.duration).into(), px(36.), menu, cx)
+}
+
+/// A few words at the end of a song's row. Under the pointer, the button for the song's menu takes
+/// their place.
+pub fn row_end(
+    text: SharedString,
+    min_width: Pixels,
+    menu: SongMenu,
+    cx: &App,
+) -> impl IntoElement + use<> {
     let theme = cx.theme();
     let bright = theme.foreground;
     let button = Pressable::new("more")
@@ -25,8 +36,7 @@ pub fn song_length(song: &Song, menu: SongMenu, cx: &App) -> impl IntoElement + 
         .relative()
         .flex_none()
         .h(px(32.))
-        // Enough for ten minutes and more. The rare longer ones take what they need.
-        .min_w(px(36.))
+        .min_w(min_width)
         .mr_2()
         .justify_end()
         .rounded(theme.radius)
@@ -34,7 +44,7 @@ pub fn song_length(song: &Song, menu: SongMenu, cx: &App) -> impl IntoElement + 
         .hover(move |style| style.text_color(bright));
     MoreButton {
         button,
-        length: timestamp(song.duration).into(),
+        text,
         open: false,
     }
     .dropdown_menu_with_anchor(gpui_kit::Anchor::TopRight, move |view, window, cx| {
@@ -45,7 +55,7 @@ pub fn song_length(song: &Song, menu: SongMenu, cx: &App) -> impl IntoElement + 
 #[derive(IntoElement)]
 pub struct MoreButton {
     button: Pressable,
-    length: SharedString,
+    text: SharedString,
     /// Its menu is.
     open: bool,
 }
@@ -92,7 +102,7 @@ impl RenderOnce for MoreButton {
             .justify_end()
             .child(Icon::new(Glyph::Ellipsis).size(px(16.)));
         self.button
-            .child(shown(div().child(self.length), 1.))
+            .child(shown(div().child(self.text), 1.))
             .child(shown(dots, 0.))
     }
 }

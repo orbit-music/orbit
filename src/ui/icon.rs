@@ -78,7 +78,6 @@ glyphs! {
     Trash => "trash",
     Undo => "undo-2",
     User => "user",
-    Users => "users",
     VolumeHigh => "volume-2",
     VolumeLow => "volume-1",
     VolumeMuted => "volume-x",

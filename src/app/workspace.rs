@@ -16,6 +16,7 @@ use super::{
 };
 use crate::{
     account::Account,
+    history::{History, HistoryPage, WeekPage},
     home::{Go, HomePage},
     library::{
         Back, CollectionPage, Deleted, Library, LibraryPage, NewPlaylist, Notice, Open,
@@ -31,7 +32,7 @@ use crate::{
     sidebar::{Page, Sidebar, ToggleSidebar},
     spotify::Collection,
     theme,
-    ui::{Glyph, TITLE_BAR_HEIGHT, heading, icon_button, window_frame},
+    ui::{Glyph, TITLE_BAR_HEIGHT, icon_button, window_frame},
 };
 
 /// How long the app takes to appear.
@@ -82,6 +83,8 @@ pub struct Workspace {
     home_page: Entity<HomePage>,
     library_page: Entity<LibraryPage>,
     search_page: Entity<SearchPage>,
+    week_page: Entity<WeekPage>,
+    history_page: Entity<HistoryPage>,
     /// The playlist, album or artist being looked at.
     collection_page: Option<Entity<CollectionPage>>,
     /// The page in view.
@@ -116,6 +119,7 @@ impl Workspace {
         account: Entity<Account>,
         library: Entity<Library>,
         playback: Entity<Playback>,
+        history: Entity<History>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -193,6 +197,10 @@ impl Workspace {
         })
         .detach();
 
+        let week_page =
+            cx.new(|cx| WeekPage::new(history.clone(), library.clone(), playback.clone(), cx));
+        let history_page =
+            cx.new(|cx| HistoryPage::new(history, library.clone(), playback.clone(), cx));
         cx.subscribe(&library, |this, _, Open(collection), cx| {
             this.open(collection, cx);
         })
@@ -250,6 +258,8 @@ impl Workspace {
             home_page,
             library_page,
             search_page,
+            week_page,
+            history_page,
             collection_page: None,
             page: start_page,
             history: Vec::new(),
@@ -391,6 +401,8 @@ impl Workspace {
             Page::Search => self
                 .search_page
                 .update(cx, |search, cx| search.focus(window, cx)),
+            Page::MyWeek => self.week_page.update(cx, WeekPage::open),
+            Page::History => self.history_page.update(cx, HistoryPage::open),
             Page::Collection(collection) if self.collection_page.is_none() => {
                 let (library, playback) = (self.library.clone(), self.playback.clone());
                 let from = self.history.last().map(|Visited(page, _)| page.title());
@@ -472,9 +484,11 @@ impl Workspace {
             (Page::Home, _) => self.home_page.clone().into_any_element(),
             (Page::Library, _) => self.library_page.clone().into_any_element(),
             (Page::Search, _) => self.search_page.clone().into_any_element(),
+            (Page::MyWeek, _) => self.week_page.clone().into_any_element(),
+            (Page::History, _) => self.history_page.clone().into_any_element(),
             (Page::Collection(_), Some(page)) => page.clone().into_any_element(),
-            // The other pages are still to come; for now they only say their name.
-            (page, _) => div().p_8().child(heading(page.title())).into_any_element(),
+            // The settings are a popup, and a collection always has its page.
+            (Page::Settings | Page::Collection(_), _) => div().into_any_element(),
         };
         v_flex()
             .flex_1()

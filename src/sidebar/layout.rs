@@ -81,20 +81,15 @@ pub fn title_opacity(expansion: f32) -> f32 {
 /// artists have no row, so they belong to the library's.
 pub fn above_row(page: &Page, playlists: &[Collection]) -> (Pixels, f32) {
     let main = Page::MAIN.len();
-    let (more, more_heading) = if Page::SHOW_MORE {
-        (Page::MORE.len(), 1.)
-    } else {
-        (0, 0.)
-    };
     let position = |pages: &[Page]| pages.iter().position(|other| other == page);
     let playlist = match page {
         Page::Collection(collection) => playlists.iter().position(|other| other == collection),
         _ => None,
     };
     let (rows, headings) = if let Some(ix) = playlist {
-        let pages = (PAGE_HEIGHT + ROW_GAP) * (main + more) as f32;
+        let pages = (PAGE_HEIGHT + ROW_GAP) * (main + Page::MORE.len()) as f32;
         let above = pages + (PLAYLIST_HEIGHT + ROW_GAP) * ix as f32;
-        return (above, more_heading + 1.);
+        return (above, 2.);
     } else if let Some(ix) = position(&Page::MORE) {
         (main + ix, 1.)
     } else if let Some(ix) = position(&Page::MAIN) {
@@ -154,8 +149,9 @@ mod tests {
         assert_eq!(above(Page::Home), (px(0.), 0.));
         assert_eq!(above(Page::Search), (row, 0.));
         let second = Page::Collection(collection("b"));
-        let first = row * 4.;
-        assert_eq!(above(second), (first + PLAYLIST_HEIGHT + ROW_GAP, 1.));
+        assert_eq!(above(Page::History), (row * 5., 1.));
+        let first = row * 6.;
+        assert_eq!(above(second), (first + PLAYLIST_HEIGHT + ROW_GAP, 2.));
         let album = Page::Collection(collection("album"));
         assert_eq!(above(album), above(Page::Library));
     }
