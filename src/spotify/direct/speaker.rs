@@ -21,9 +21,9 @@ use librespot_playback::{
 use symphonia::{
     core::{
         audio::SampleBuffer,
-        codecs::{Decoder as _, DecoderOptions},
+        codecs::{CODEC_TYPE_AAC, Decoder as _, DecoderOptions},
         errors::Error as DecodeError,
-        formats::{FormatOptions, FormatReader as _, SeekMode, SeekTo},
+        formats::{FormatOptions, FormatReader as _, SeekMode, SeekTo, Track},
         io::MediaSourceStream,
         units::{Time, TimeBase},
     },
@@ -414,7 +414,7 @@ impl Playing {
     }
 }
 
-/// Reads AAC in an MP4 file as stereo at the rate the output plays.
+/// Reads AAC in an MP4 file as stereo at the rate the output plays. There may be a video next to it.
 struct Decoder {
     file: IsoMp4Reader,
     decoder: AacDecoder,
@@ -431,7 +431,7 @@ impl Decoder {
         let file = IsoMp4Reader::try_new(source, &FormatOptions::default())
             .map_err(|error| error.to_string())?;
         arrival.allow_seeking();
-        let track = file.default_track().ok_or("the file has no audio")?;
+        let track = sound(&file).ok_or("the file has no audio")?;
         let details = &track.codec_params;
         let rate = details.sample_rate.unwrap_or(SAMPLE_RATE);
         if rate != SAMPLE_RATE {
@@ -494,8 +494,7 @@ impl Decoder {
 
     /// In milliseconds. Without one, songs just do not fade into each other.
     fn length(&self) -> u32 {
-        let details = self.file.default_track().map(|track| &track.codec_params);
-        let length = details.and_then(|details| details.n_frames);
+        let length = sound(&self.file).and_then(|track| track.codec_params.n_frames);
         length.map_or(u32::MAX, |length| self.milliseconds(length))
     }
 
@@ -517,4 +516,9 @@ impl Decoder {
         let time = self.time_base.calc_time(time);
         (time.seconds * 1000) as u32 + (time.frac * 1000.) as u32
     }
+}
+
+fn sound(file: &IsoMp4Reader) -> Option<&Track> {
+    let mut tracks = file.tracks().iter();
+    tracks.find(|track| track.codec_params.codec == CODEC_TYPE_AAC)
 }

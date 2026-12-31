@@ -37,8 +37,9 @@ use super::{
 const PATIENCE: Duration = Duration::from_secs(60);
 /// The quick way is not worth more than this.
 const LINK_PATIENCE: Duration = Duration::from_secs(15);
-/// AAC at 44.1 kHz, which is what the audio output plays. YouTube has 140 for nearly everything.
-const FORMAT: &str = "140/bestaudio[ext=m4a][asr=44100]";
+/// AAC at 44.1 kHz, which is what the audio output plays. YouTube has 140 for nearly everything. For
+/// some songs it only has videos, and 18 is a small one that has the same kind of sound in it.
+const FORMAT: &str = "140/bestaudio[ext=m4a][asr=44100]/18";
 /// Asks as an app whose links work without running YouTube's code and without a wait, and leaves
 /// out lists of formats that are not needed.
 const QUICKLY: &str = "youtube:player_client=visionos;skip=hls,dash,translated_subs";
@@ -105,9 +106,10 @@ pub fn prepare() -> Result<Early, Error> {
 
 /// The song from this video, which is saved under `key` once all of it is there.
 pub async fn audio(early: Early, video: &str, key: &str) -> Result<Audio, Error> {
-    let tried = early.0.is_some();
+    let mut is_quick_to_blame = false;
     if let Some(child) = early.0 {
-        match quickly(child, video, key).await {
+        let mut is_video = false;
+        match quickly(child, video, key, &mut is_video).await {
             Ok(audio) => {
                 QUICK_FAILURES.store(0, Ordering::Relaxed);
                 return Ok(audio);
@@ -118,26 +120,41 @@ pub async fn audio(early: Early, video: &str, key: &str) -> Result<Audio, Error>
                 log::warn!(
                     "Getting video {video} the slow way, since the quick one failed: {error}"
                 );
+                // The links of videos do not work this way, which says nothing about other songs.
+                is_quick_to_blame = !is_video;
             }
         }
     }
     let audio = slowly(video).await?;
     // Without a connection, neither of them works.
-    if tried {
+    if is_quick_to_blame {
         QUICK_FAILURES.fetch_add(1, Ordering::Relaxed);
     }
     cache::put(key, audio.clone()).await;
     Ok(Audio::whole(audio))
 }
 
-async fn quickly(child: Child, video: &str, key: &str) -> Result<Audio, Error> {
+/// Also tells whether there is only a video of the song, as soon as that is known.
+async fn quickly(
+    child: Child,
+    video: &str,
+    key: &str,
+    is_video: &mut bool,
+) -> Result<Audio, Error> {
     let link = timeout(LINK_PATIENCE, link(child, video));
     let link = link
         .await
         .map_err(|_| Error::Failed("yt-dlp took too long to find the link".into()))??;
+    *is_video = has_video(&link);
     let video = video.to_owned();
     let otherwise = async move { slowly(&video).await };
     stream(link, key, BEGINNING, FIRST_PIECE, otherwise).await
+}
+
+/// Whether the link is for format 18, which has a picture too.
+fn has_video(link: &str) -> bool {
+    let parts = link.split_once('?').map_or("", |(_, parts)| parts);
+    parts.split('&').any(|part| part == "itag=18")
 }
 
 /// Where the video's audio is.
@@ -428,6 +445,16 @@ mod tests {
             Error::Failed("ERROR: Video unavailable".into())
         );
         assert!(matches!(problem(""), Error::Failed(_)));
+    }
+
+    #[test]
+    fn a_link_tells_whether_it_is_a_video() {
+        let link =
+            |format| format!("https://a.googlevideo.com/videoplayback?id=1&itag={format}&b=2");
+        assert!(has_video(&link("18")));
+        assert!(!has_video(&link("140")));
+        assert!(!has_video(&link("180")));
+        assert!(!has_video("https://a.googlevideo.com/videoplayback"));
     }
 
     #[test]
