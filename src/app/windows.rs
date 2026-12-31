@@ -12,7 +12,9 @@ use crate::{
     library::Library,
     onboarding::{Onboarding, Stage},
     player::{Keeper, Playback},
-    settings, youtube,
+    settings,
+    spotify::set_equalizer,
+    youtube,
 };
 
 const WELCOME_SIZE: Size<Pixels> = size(px(680.), px(480.));
@@ -77,8 +79,10 @@ impl Windows {
         let sound = settings::get(cx).sound();
         let playback = cx.new(|_| Playback::new(Memory::load().listening, sound));
         youtube::set_limit(settings::get(cx).saved_songs_gb);
+        set_equalizer(settings::get(cx).levels());
         settings::observe_in_view(cx, |this, cx| {
             youtube::set_limit(settings::get(cx).saved_songs_gb);
+            set_equalizer(settings::get(cx).levels());
             let source = settings::get(cx).music_from;
             this.account
                 .update(cx, |account, cx| account.choose_source(source, cx));

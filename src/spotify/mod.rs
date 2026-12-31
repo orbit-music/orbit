@@ -6,6 +6,7 @@
 
 mod connection;
 mod direct;
+mod equalizer;
 mod images;
 mod library;
 mod login;
@@ -27,6 +28,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub use connection::{Connection, YouTubePlayers, connect};
+pub use equalizer::{BANDS, FREQUENCIES, Levels, MOST, set_equalizer};
 pub use images::fetch as fetch_image;
 pub use library::{Collection, Credit, Kind, Library, Releases, Rights, Song, song_count};
 pub use login::{Login, SignIn};

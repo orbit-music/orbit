@@ -3,6 +3,7 @@
 
 mod about;
 mod controls;
+mod equalizer;
 mod group;
 mod popup;
 mod profile;

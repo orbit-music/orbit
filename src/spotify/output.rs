@@ -22,7 +22,10 @@ use rodio::{
     },
 };
 
-use super::meter::Meter;
+use super::{
+    equalizer::{self, Equalizer},
+    meter::Meter,
+};
 
 const CHANNELS: usize = NUM_CHANNELS as usize;
 /// How many samples wait to be played, half a second. That much may go wrong without a gap.
@@ -43,6 +46,7 @@ pub struct Line(Arc<Mutex<Waiting>>);
 struct Waiting {
     /// As loud as they are in the song.
     samples: VecDeque<f32>,
+    equalizer: Equalizer,
     volume: Box<dyn VolumeGetter + Send>,
     /// The volume right now, which follows the chosen one without a click.
     loudness: f32,
@@ -63,6 +67,7 @@ impl Line {
     pub fn new(volume: Box<dyn VolumeGetter + Send>) -> Self {
         Self(Arc::new(Mutex::new(Waiting {
             samples: VecDeque::new(),
+            equalizer: Equalizer::new(),
             volume,
             loudness: 0.,
             flows: false,
@@ -99,17 +104,23 @@ impl Line {
     /// Fills the piece with what is heard next, which is silence if there is nothing.
     fn play(&self, piece: &mut [f32]) {
         let mut waiting = self.lock();
+        let waiting = &mut *waiting;
+        waiting.equalizer.follow(equalizer::chosen());
         let volume = waiting.volume.attenuation_factor() as f32;
         for moment in piece.as_chunks_mut::<CHANNELS>().0 {
             let change = if waiting.flows { FADE } else { -FADE };
             waiting.level = (waiting.level + change).clamp(0., 1.);
             waiting.loudness += (volume - waiting.loudness).clamp(-FADE, FADE);
             let (level, loudness) = (waiting.level, waiting.loudness);
-            for sample in moment {
+            if level == 0. {
                 // What is not heard stays for later.
-                let next = (level > 0.).then(|| waiting.samples.pop_front()).flatten();
-                *sample = next.unwrap_or(0.) * level * loudness;
+                *moment = [0.; CHANNELS];
+                continue;
             }
+            *moment = std::array::from_fn(|_| waiting.samples.pop_front().unwrap_or(0.));
+            waiting.equalizer.shape(moment);
+            *moment = moment.map(|sample| sample * level * loudness);
+            waiting.equalizer.hold(moment);
         }
     }
 

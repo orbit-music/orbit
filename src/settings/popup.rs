@@ -1,6 +1,7 @@
 use gpui_kit::{
-    Anchor, AnyElement, App, ClickEvent, Context, Div, Entity, Pixels, SharedString, Task, Window,
-    base::{Button as Pressable, Transition, transition},
+    Anchor, AnyElement, App, ClickEvent, Context, Div, Entity, Pixels, Point, ScrollHandle,
+    SharedString, Task, Window,
+    base::{Button as Pressable, InteractiveElementExt, ScrollBounce, Transition, transition},
     component::{
         ActiveTheme, Disableable, Icon, Selectable, Side, Sizable, WindowExt,
         button::{Button, ButtonVariants},
@@ -22,6 +23,7 @@ use super::{
     about::about,
     change,
     controls::controls,
+    equalizer::EqualizerPanel,
     group::{Group, group_title, row},
     profile::Profile,
     save_log::SaveLog,
@@ -109,10 +111,12 @@ pub fn open(section: Section, account: Entity<Account>, window: &mut Window, cx:
 
 struct Popup {
     section: Section,
+    scroll: ScrollHandle,
     account: Entity<Account>,
     theme: Entity<ThemeEditor>,
     profile: Entity<Profile>,
     sensitivity: Entity<SliderState>,
+    equalizer: Entity<EqualizerPanel>,
     /// How much room the saved songs take, once that is known.
     saved: Option<SavedSongs>,
     /// The most they may take, as it was when that was measured.
@@ -150,12 +154,15 @@ impl Popup {
             }
         })
         .detach();
+        let scroll = ScrollHandle::new();
         let mut this = Self {
             section,
+            scroll: scroll.clone(),
             account: account.clone(),
             theme: cx.new(|cx| ThemeEditor::new(window, cx)),
             profile: cx.new(|cx| Profile::new(account, window, cx)),
             sensitivity,
+            equalizer: cx.new(|cx| EqualizerPanel::new(scroll, cx)),
             saved: None,
             limit: get(cx).saved_songs_gb,
             measuring: Task::ready(()),
@@ -258,6 +265,8 @@ impl Popup {
                 .when(selected, |this| this.bg(raised).text_color(text))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.section = section;
+                    // Each one starts at its top.
+                    this.scroll.set_offset(Point::default());
                     cx.notify();
                 }))
                 .child(section.label())
@@ -488,31 +497,34 @@ impl Popup {
                 cx,
             ));
         // YouTube has one quality, and says nothing about how loud songs are.
-        let sound = (source == MusicSource::Spotify).then(|| {
-            Group::new("Sound")
-                .child(row(
-                    "Sound quality",
-                    "Changes with the next song",
-                    choice(
-                        [
-                            ("Low", SoundQuality::Low),
-                            ("Normal", SoundQuality::Normal),
-                            ("High", SoundQuality::High),
-                        ],
-                        settings.sound_quality,
-                        |settings, quality| settings.sound_quality = quality,
-                    ),
-                    cx,
-                ))
-                .child(row(
-                    "Even volume",
-                    "Plays quiet and loud songs equally loud",
-                    toggle("Even volume", settings.even_volume, |settings, on| {
-                        settings.even_volume = on;
-                    }),
-                    cx,
-                ))
-        });
+        let is_spotify = source == MusicSource::Spotify;
+        let sound = Group::new("Sound")
+            .when(is_spotify, |group| {
+                group
+                    .child(row(
+                        "Sound quality",
+                        "Changes with the next song",
+                        choice(
+                            [
+                                ("Low", SoundQuality::Low),
+                                ("Normal", SoundQuality::Normal),
+                                ("High", SoundQuality::High),
+                            ],
+                            settings.sound_quality,
+                            |settings, quality| settings.sound_quality = quality,
+                        ),
+                        cx,
+                    ))
+                    .child(row(
+                        "Even volume",
+                        "Plays quiet and loud songs equally loud",
+                        toggle("Even volume", settings.even_volume, |settings, on| {
+                            settings.even_volume = on;
+                        }),
+                        cx,
+                    ))
+            })
+            .child(self.equalizer.clone());
         let has_saved = (self.saved.as_ref()).is_some_and(|saved| !saved.songs.is_empty());
         let storage = (source == MusicSource::YouTube || has_saved).then(|| {
             Group::new("Storage")
@@ -528,7 +540,7 @@ impl Popup {
                 ))
                 .child(self.render_saved_songs(cx))
         });
-        groups().child(music).children(sound).children(storage)
+        groups().child(music).child(sound).children(storage)
     }
 
     fn render_general(&self, cx: &Context<Self>) -> Div {
@@ -616,20 +628,29 @@ impl Render for Popup {
             .h(HEIGHT)
             .child(self.render_sections(cx))
             .child(
-                div().flex_1().min_w_0().child(
-                    div()
-                        // Each section has its own place to scroll to.
-                        .id(self.section.label())
-                        .size_full()
-                        .overflow_y_scrollbar()
-                        .child(
-                            v_flex()
-                                // Room for the scrollbar, and for the outline of the chosen theme.
-                                .pr_3()
-                                .children(problem)
-                                .child(self.render_section(window, cx)),
-                        ),
-                ),
+                v_flex()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .child(ScrollBounce::new(
+                        "settings-bounce",
+                        &self.scroll,
+                        div()
+                            .id(self.section.label())
+                            .size_full()
+                            .overflow_y_scroll()
+                            .lock_scroll_axis()
+                            .track_scroll(&self.scroll)
+                            .child(
+                                v_flex()
+                                    // Room for the scrollbar, and for the outline of the chosen
+                                    // theme.
+                                    .pr_3()
+                                    .children(problem)
+                                    .child(self.render_section(window, cx)),
+                            ),
+                    ))
+                    .vertical_scrollbar(&self.scroll),
             )
     }
 }

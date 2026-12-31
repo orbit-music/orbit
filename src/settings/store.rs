@@ -15,7 +15,7 @@ use serde_json::{Map, Value};
 
 use crate::{
     config,
-    spotify::{MusicSource, Sound, SoundQuality},
+    spotify::{BANDS, Levels, MusicSource, Sound, SoundQuality},
     theme::{self, Appearance, Color, Palette, Part, fonts},
 };
 
@@ -66,6 +66,12 @@ pub struct Settings {
     pub sound_quality: SoundQuality,
     /// Plays quiet and loud songs equally loud.
     pub even_volume: bool,
+    /// Whether the levels below change how music sounds.
+    pub equalizer: bool,
+    /// How much louder or quieter each part is, from the bass at 60 Hz to the treble at 15 kHz, in
+    /// decibels.
+    #[schemars(inner(range(min = -12, max = 12)))]
+    pub equalizer_levels: Levels,
     /// Your own themes, by name.
     pub themes: BTreeMap<String, Palette>,
     /// Anything the app does not know, which stays in the file.
@@ -131,6 +137,8 @@ impl Default for Settings {
             swipe_left: SwipeAction::Like,
             sound_quality: SoundQuality::High,
             even_volume: false,
+            equalizer: false,
+            equalizer_levels: [0; BANDS],
             themes: BTreeMap::new(),
             unknown: Map::new(),
         }
@@ -232,6 +240,15 @@ impl Settings {
         Sound {
             quality: self.sound_quality,
             even_volume: self.even_volume,
+        }
+    }
+
+    /// How the equalizer changes the music, which is not at all while it is off.
+    pub fn levels(&self) -> Levels {
+        if self.equalizer {
+            self.equalizer_levels
+        } else {
+            [0; BANDS]
         }
     }
 
