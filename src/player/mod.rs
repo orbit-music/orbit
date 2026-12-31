@@ -2,7 +2,9 @@
 
 mod clock;
 mod left_off;
+mod link_page;
 mod now_playing;
+mod output_button;
 mod playback;
 mod player_bar;
 mod queue_panel;

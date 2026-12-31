@@ -4,16 +4,21 @@
 //! librespot runs on its own threads. Everything here can be awaited from the interface, and
 //! dropping what is awaited cancels it.
 
+mod calibration;
 mod connection;
 mod crossfade;
 mod direct;
 mod equalizer;
 mod images;
 mod library;
+mod link;
 mod login;
 mod lyrics;
+#[cfg(target_os = "macos")]
+mod mac_audio;
 mod meter;
 mod output;
+mod outputs;
 mod player;
 mod playlists;
 mod profile_editor;
@@ -29,14 +34,19 @@ use librespot_core::LoginError;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+pub use calibration::{Heard, Problem as CalibrationProblem, calibrate};
 pub use connection::{Connection, YouTubePlayers, connect};
 pub use crossfade::set_crossfade;
 pub use equalizer::{BANDS, FREQUENCIES, Levels, MOST, set_equalizer};
 pub use images::fetch as fetch_image;
 pub use library::{Collection, Credit, Kind, Library, Releases, Rights, Song, song_count};
+pub use link::{Group, Member, Side, Speaker, linked, set_linked, set_linked_off};
 pub use login::{Login, SignIn};
 pub use lyrics::{Line, Lyrics, Sung, Words, sung};
 pub use meter::Meter;
+pub use outputs::{
+    CAN_PICK_OUTPUT, default_output, is_built_in, outputs, own_volume, set_output, set_own_volume,
+};
 pub use player::{
     Event, Events, PlayOptions, Player, Repeat, Resume, Sound, SoundQuality, Source, Track,
 };

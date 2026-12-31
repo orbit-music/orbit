@@ -12,7 +12,10 @@ use std::{
 };
 
 use librespot_playback::{
-    NUM_CHANNELS, SAMPLE_RATE, audio_backend::Sink, convert::Converter, decoder::AudioPacket,
+    NUM_CHANNELS, SAMPLE_RATE,
+    audio_backend::{Sink, SinkError},
+    convert::Converter,
+    decoder::AudioPacket,
     mixer::VolumeGetter,
 };
 use symphonia::{
@@ -66,6 +69,8 @@ pub enum Report {
     /// The rest of the song did not arrive yet. It goes on by itself.
     Waiting(u32),
     Ended,
+    /// Nothing can be heard, such as when the headphones were unplugged. It waits here.
+    Lost(u32),
     Failed(String),
 }
 
@@ -253,16 +258,12 @@ impl Playing {
                     self.halt();
                     self.report(Report::Paused(self.position()));
                 } else {
-                    self.start()?;
+                    self.start();
                 }
             }
             Order::Pause => {
                 if self.running {
-                    self.halt();
-                    // The rest of what was decoded is heard after the pause.
-                    let behind = self.line.behind().as_millis() as u32;
-                    let heard = self.position().saturating_sub(behind);
-                    self.position.store(heard, Ordering::Relaxed);
+                    self.pause();
                 }
                 if self.decoder.is_some() {
                     self.report(Report::Paused(self.position()));
@@ -270,7 +271,7 @@ impl Playing {
             }
             Order::Resume => {
                 if self.decoder.is_some() {
-                    self.start()?;
+                    self.start();
                 }
             }
             Order::Seek(position) => {
@@ -306,8 +307,10 @@ impl Playing {
         Ok(())
     }
 
-    fn start(&mut self) -> Result<(), String> {
-        self.output.start().map_err(|error| error.to_string())?;
+    fn start(&mut self) {
+        if let Err(error) = self.output.start() {
+            return self.lose(&error);
+        }
         self.running = true;
         self.waiting = self.jump.is_some();
         self.report(if self.waiting {
@@ -315,7 +318,20 @@ impl Playing {
         } else {
             Report::Playing(self.position())
         });
-        Ok(())
+    }
+
+    fn pause(&mut self) {
+        self.halt();
+        // The rest of what was decoded is heard after the pause.
+        let behind = self.line.behind().as_millis() as u32;
+        let heard = self.position().saturating_sub(behind);
+        self.position.store(heard, Ordering::Relaxed);
+    }
+
+    fn lose(&mut self, error: &SinkError) {
+        log::warn!("Paused, since there is no sound: {error}");
+        self.pause();
+        self.report(Report::Lost(self.position()));
     }
 
     /// Goes to where the song is to go on, if there is such a place and it arrives in time. Returns
@@ -382,9 +398,11 @@ impl Playing {
             return Ok(());
         };
         self.position.store(position, Ordering::Relaxed);
-        self.output
-            .write(AudioPacket::Samples(samples), &mut self.converter)
-            .map_err(|error| error.to_string())
+        let written = (self.output).write(AudioPacket::Samples(samples), &mut self.converter);
+        if let Err(error) = written {
+            self.lose(&error);
+        }
+        Ok(())
     }
 
     fn position(&self) -> u32 {

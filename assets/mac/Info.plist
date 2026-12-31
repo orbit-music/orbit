@@ -24,6 +24,9 @@
 	<string>0</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.music</string>
+	<!-- Shown when Orbit asks for the microphone. -->
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Orbit Link listens for a short sound from each speaker, so that they play in time. Nothing is saved or sent.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>

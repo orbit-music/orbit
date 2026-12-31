@@ -397,6 +397,12 @@ impl Director {
             Report::Paused(position) => self.send(Event::Paused {
                 position: seconds(position),
             }),
+            Report::Lost(position) => {
+                self.paused = true;
+                self.send(Event::Paused {
+                    position: seconds(position),
+                });
+            }
             Report::Moved(position) => self.send(Event::Moved {
                 position: seconds(position),
             }),

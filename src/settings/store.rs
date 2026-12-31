@@ -15,7 +15,7 @@ use serde_json::{Map, Value};
 
 use crate::{
     config,
-    spotify::{BANDS, Levels, MusicSource, Sound, SoundQuality},
+    spotify::{BANDS, Levels, MusicSource, Sound, SoundQuality, Speaker},
     theme::{self, Appearance, Color, Palette, Part, fonts},
 };
 
@@ -62,6 +62,11 @@ pub struct Settings {
     pub swipe_right: SwipeAction,
     /// What swiping a song to the left with two fingers does.
     pub swipe_left: SwipeAction,
+    /// The name of the speakers or headphones to play on. Without one, music plays wherever your
+    /// computer plays sound.
+    pub play_on: Option<String>,
+    /// The speakers that play together with Orbit Link.
+    pub orbit_link: Vec<Speaker>,
     /// How good songs from Spotify sound. Changes with the next song.
     pub sound_quality: SoundQuality,
     /// Plays quiet and loud songs equally loud.
@@ -139,6 +144,8 @@ impl Default for Settings {
             pick_up_where_left_off: true,
             swipe_right: SwipeAction::Queue,
             swipe_left: SwipeAction::Like,
+            play_on: None,
+            orbit_link: Vec::new(),
             sound_quality: SoundQuality::High,
             even_volume: false,
             crossfade: 0,

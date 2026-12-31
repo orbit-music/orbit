@@ -493,11 +493,13 @@ impl Playback {
         }
     }
 
-    /// Pauses, unless nothing plays.
-    pub fn pause(&mut self) {
-        if self.playing || self.loading.is_some() {
+    /// Pauses, and returns whether something played.
+    pub fn pause(&mut self) -> bool {
+        let plays = self.playing || self.loading.is_some();
+        if plays {
             self.toggle_play();
         }
+        plays
     }
 
     /// Sets the liked songs, if they are not the same as on Spotify.

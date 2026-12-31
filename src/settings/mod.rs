@@ -17,7 +17,9 @@ mod updates;
 
 pub use group::row;
 pub use popup::{Section, brand, open};
-pub use store::{Settings, StartPage, SwipeAction, change, get, init, observe, observe_in_view};
+pub use store::{
+    Settings, StartPage, SwipeAction, change, get, init, observe, observe_in_view, preview,
+};
 pub use themes::themes;
 
 gpui_kit::actions!(settings, [OpenSettings]);

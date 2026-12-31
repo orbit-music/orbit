@@ -138,7 +138,9 @@ impl NowPlaying {
             match request {
                 Request::Toggle => playback.toggle_play(),
                 Request::Play => playback.resume(),
-                Request::Pause => playback.pause(),
+                Request::Pause => {
+                    playback.pause();
+                }
                 Request::Next => playback.next(),
                 Request::Previous => playback.previous(),
                 Request::Seek(position) => {

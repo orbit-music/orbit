@@ -15,13 +15,13 @@ use gpui_kit::{
 };
 
 use super::{
-    NextTrack, Playback, PreviousTrack, ToggleMute, TogglePlay, ToggleQueue, playback::Track,
-    seek_bar::SeekBar, setup::setup_ring,
+    NextTrack, Playback, PreviousTrack, ToggleMute, TogglePlay, ToggleQueue,
+    output_button::OutputButton, playback::Track, seek_bar::SeekBar, setup::setup_ring,
 };
 use crate::{
     library::{Batch, Library, artist_links, heart, like_label, playlist_items, with_effect},
     lyrics::ToggleLyrics,
-    spotify::{Obstacle, Repeat, Song},
+    spotify::{CAN_PICK_OUTPUT, Obstacle, Repeat, Song},
     ui::{Glyph, icon_button, icon_toggle, loading_ring, timestamp},
 };
 
@@ -34,6 +34,7 @@ pub struct PlayerBar {
     seek: Entity<SliderState>,
     seek_bar: Entity<SeekBar>,
     volume: Entity<SliderState>,
+    output: Option<Entity<OutputButton>>,
     /// What there is to know about the current song, by its URI. Missing until it is loaded.
     song: Option<(SharedString, Option<Song>)>,
     lyrics_open: bool,
@@ -73,12 +74,14 @@ impl PlayerBar {
         .detach();
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
 
+        let output = CAN_PICK_OUTPUT.then(|| cx.new(|cx| OutputButton::new(playback.clone(), cx)));
         let mut this = Self {
             seek_bar: cx.new(|cx| SeekBar::new(seek.clone(), playback.clone(), cx)),
             playback,
             library,
             seek,
             volume,
+            output,
             song: None,
             lyrics_open: false,
             queue_open: false,
@@ -404,6 +407,7 @@ impl PlayerBar {
                         window.dispatch_action(Box::new(ToggleQueue), cx);
                     }),
             )
+            .children(self.output.clone())
             .child(
                 icon_button("mute", volume_glyph, mute_label, cx)
                     .tooltip_with_action(mute_label, &ToggleMute, None)

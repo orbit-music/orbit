@@ -1,8 +1,11 @@
-//! Plays sound on the computer's audio device, and goes silent at once when it is paused.
+//! Plays sound on an audio device, and goes silent at once when it is paused.
 
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -17,16 +20,15 @@ use librespot_playback::{
 };
 use rodio::{
     OutputStream, OutputStreamBuilder, Source,
-    cpal::{
-        self,
-        traits::{DeviceTrait, HostTrait},
-    },
+    cpal::{self, StreamError, traits::DeviceTrait},
 };
 
 use super::{
     crossfade::{self, Songs},
     equalizer::{self, Equalizer},
+    link::{self, Concert},
     meter::Meter,
+    outputs::{self, CAN_PICK_OUTPUT},
 };
 
 const CHANNELS: usize = NUM_CHANNELS as usize;
@@ -42,6 +44,8 @@ const FADE_PATIENCE: Duration = Duration::from_millis(60);
 const END_PATIENCE: Duration = Duration::from_secs(1);
 /// How many samples the device takes at once, about a millisecond.
 const PIECE: usize = 64 * CHANNELS;
+/// How often to look whether the music belongs elsewhere by now.
+const LOOK: Duration = Duration::from_millis(500);
 
 /// The sound between the player and the device. Clones are the same one.
 #[derive(Clone)]
@@ -56,6 +60,8 @@ struct Waiting {
     arrival: f32,
     equalizer: Equalizer,
     volume: Box<dyn VolumeGetter + Send>,
+    /// Which device plays this. Others get silence.
+    listener: u64,
     /// Shows what is here when it is heard.
     meter: Meter,
     /// The volume right now, which follows the chosen one without a click.
@@ -97,6 +103,7 @@ impl Line {
             arrival: 1.,
             equalizer: Equalizer::new(),
             volume,
+            listener: 0,
             meter,
             loudness: 0.,
             flows: false,
@@ -336,8 +343,29 @@ pub type Inbox = Arc<Mutex<Option<PlayerEventChannel>>>;
 /// The device's end of the line.
 struct Tap {
     line: Line,
+    /// Which device it is.
+    listener: u64,
     piece: [f32; PIECE],
     next: usize,
+}
+
+impl Tap {
+    fn new(line: Line, listener: u64) -> Self {
+        Self {
+            line,
+            listener,
+            piece: [0.; PIECE],
+            next: PIECE,
+        }
+    }
+
+    fn fill(&self, piece: &mut [f32]) {
+        if self.line.lock().listener == self.listener {
+            self.line.play(piece);
+        } else {
+            piece.fill(0.);
+        }
+    }
 }
 
 impl Iterator for Tap {
@@ -345,7 +373,9 @@ impl Iterator for Tap {
 
     fn next(&mut self) -> Option<f32> {
         if self.next == PIECE {
-            self.line.play(&mut self.piece);
+            let mut piece = self.piece;
+            self.fill(&mut piece);
+            self.piece = piece;
             self.next = 0;
         }
         self.next += 1;
@@ -378,7 +408,30 @@ pub struct Output {
     events: Option<(Inbox, Follower)>,
     /// Only open while playing. So each start picks up the current device, and a paused player lets
     /// the computer sleep.
-    device: Option<OutputStream>,
+    device: Option<Device>,
+}
+
+struct Device {
+    streams: Streams,
+    /// Which one it is for the line.
+    listener: u64,
+    /// How often another one was picked before.
+    picks: u64,
+    /// When it was made sure last that the music belongs here.
+    looked: Instant,
+    /// Where the music belonged then, if not here.
+    other: Option<String>,
+}
+
+enum Streams {
+    One {
+        _stream: OutputStream,
+        /// Missing if only the computer knows.
+        name: Option<String>,
+        /// Whether it was unplugged.
+        is_gone: Arc<AtomicBool>,
+    },
+    Linked(Concert),
 }
 
 impl Output {
@@ -427,16 +480,22 @@ impl Output {
     /// Goes silent and keeps what was not heard. A song that is over is heard to its end first,
     /// unless it gets hushed.
     fn halt(&mut self) {
+        // Nothing is heard any more once the device is gone.
+        let device = self.device.as_ref();
+        let is_heard = || device.is_none_or(|device| !device.is_gone());
         let left = {
             let waiting = self.line.lock();
-            (waiting.turn != Turn::None).then(|| waiting.waiting())
+            (is_heard() && waiting.turn != Turn::None).then(|| waiting.waiting())
         };
         if let Some(left) = left {
-            self.line
-                .wait(left + END_PATIENCE, |waiting| waiting.songs.is_empty());
+            self.line.wait(left + END_PATIENCE, |waiting| {
+                waiting.songs.is_empty() || !is_heard()
+            });
         }
         self.line.lock().flows = false;
-        self.line.wait(FADE_PATIENCE, |waiting| waiting.level == 0.);
+        if is_heard() {
+            self.line.wait(FADE_PATIENCE, |waiting| waiting.level == 0.);
+        }
         let mut waiting = self.line.lock();
         if waiting.turn != Turn::None {
             waiting.cut();
@@ -445,13 +504,88 @@ impl Output {
         waiting.behind = waiting.waiting();
         waiting.meter.cut(Instant::now());
     }
+
+    /// Moves the music if it belongs to another device by now. Fails if this one was unplugged, so
+    /// that the music pauses instead of being heard by everyone.
+    fn look_after_device(&mut self) -> SinkResult<()> {
+        let Some(device) = &mut self.device else {
+            return Err(SinkError::NotConnected("the output is not open".into()));
+        };
+        let gone = || SinkError::NotConnected("the speakers or headphones were unplugged".into());
+        if device.is_gone() {
+            return Err(gone());
+        }
+        let picks = outputs::picks();
+        let is_picked = picks != device.picks;
+        if !CAN_PICK_OUTPUT || !is_picked && device.looked.elapsed() < LOOK {
+            return Ok(());
+        }
+        device.looked = Instant::now();
+        let linked = link::linked();
+        match (&device.streams, &linked) {
+            (Streams::Linked(concert), Some(group)) if concert.is_on(group) => {
+                device.picks = picks;
+                return Ok(());
+            }
+            (
+                Streams::One {
+                    name: Some(name), ..
+                },
+                None,
+            ) if !is_picked && outputs::is_picked(name) => {
+                return Ok(());
+            }
+            (Streams::One { name, .. }, None) => {
+                device.picks = picks;
+                let place = outputs::place();
+                if place.is_none() || place == *name {
+                    device.other = None;
+                    return Ok(());
+                }
+                // The computer may only have chosen another one because this one is about to be gone.
+                if !is_picked {
+                    if device.other != place {
+                        device.other = place;
+                        return Ok(());
+                    }
+                    if let Some(name) = name
+                        && !outputs::outputs().contains(name)
+                    {
+                        return Err(gone());
+                    }
+                }
+            }
+            _ => {}
+        }
+        // The old one plays until the new one is ready.
+        let new = open(self.line.clone(), device.listener + 1)?;
+        self.line.lock().flows = false;
+        self.line.wait(FADE_PATIENCE, |waiting| waiting.level == 0.);
+        let mut waiting = self.line.lock();
+        waiting.listener = new.listener;
+        waiting.level = 0.;
+        waiting.flows = true;
+        drop(waiting);
+        self.device = Some(new);
+        Ok(())
+    }
+}
+
+impl Device {
+    fn is_gone(&self) -> bool {
+        match &self.streams {
+            Streams::One { is_gone, .. } => is_gone.load(Ordering::Relaxed),
+            Streams::Linked(concert) => concert.is_gone(),
+        }
+    }
 }
 
 impl Sink for Output {
     fn start(&mut self) -> SinkResult<()> {
         self.catch_up();
         if self.device.is_none() {
-            self.device = Some(open(self.line.clone())?);
+            let listener = self.line.lock().listener;
+            self.device = Some(open(self.line.clone(), listener)?);
             self.flow();
         }
         Ok(())
@@ -461,6 +595,8 @@ impl Sink for Output {
         self.catch_up();
         if self.device.is_some() {
             self.halt();
+            // Linked speakers still play what they held back, but nothing new.
+            self.line.lock().listener += 1;
             self.device = None;
         }
         Ok(())
@@ -475,19 +611,42 @@ impl Sink for Output {
             .map_err(|error| SinkError::OnWrite(error.to_string()))?;
         self.catch_up();
         let room = (self.line.lock()).add(samples, converter.f64_to_f32(samples));
-        while self.line.lock().songs.samples.len() > room {
+        loop {
+            self.look_after_device()?;
+            if self.line.lock().songs.samples.len() <= room {
+                return Ok(());
+            }
             thread::sleep(Duration::from_millis(5));
         }
-        Ok(())
     }
 }
 
-/// Opens the current device and has it play the line.
-fn open(line: Line) -> SinkResult<OutputStream> {
+/// Opens where music belongs, and has it play the line.
+fn open(line: Line, listener: u64) -> SinkResult<Device> {
+    let picks = outputs::picks();
+    // Once all linked speakers are gone, they are not waited for.
+    let linked = link::linked().filter(|group| !group.is_gone());
+    let streams = if let Some(group) = linked {
+        let tap = Tap::new(line, listener);
+        Streams::Linked(group.play(Box::new(move |piece| tap.fill(piece))))
+    } else {
+        link::set_linked_off();
+        open_one(line, outputs::place(), listener)?
+    };
+    Ok(Device {
+        streams,
+        listener,
+        picks,
+        looked: Instant::now(),
+        other: None,
+    })
+}
+
+/// Opens the device with this name, or the computer's own choice.
+fn open_one(line: Line, name: Option<String>, listener: u64) -> SinkResult<Streams> {
     let refused = |error: String| SinkError::ConnectionRefused(error);
-    let device = cpal::default_host()
-        .default_output_device()
-        .ok_or_else(|| refused("there is no audio device".into()))?;
+    let device =
+        outputs::find(name.as_deref()).ok_or_else(|| refused("there is no audio device".into()))?;
     let usual = device
         .default_output_config()
         .map_err(|error| refused(error.to_string()))?;
@@ -502,23 +661,36 @@ fn open(line: Line) -> SinkResult<OutputStream> {
                 .or_else(|| config.try_with_sample_rate(usual.sample_rate()))
         })
         .unwrap_or(usual);
+    let is_gone = Arc::new(AtomicBool::new(false));
+    let on_error = {
+        let is_gone = is_gone.clone();
+        move |error| {
+            log::warn!("The audio device has a problem: {error}");
+            if matches!(error, StreamError::DeviceNotAvailable) {
+                is_gone.store(true, Ordering::Relaxed);
+            }
+        }
+    };
     let mut stream = OutputStreamBuilder::default()
         .with_device(device.clone())
         .with_config(&config.config())
         .with_sample_format(cpal::SampleFormat::F32)
+        .with_error_callback(on_error.clone())
         .open_stream()
         .or_else(|error| {
             log::warn!("Falling back to the audio device's own format: {error}");
-            OutputStreamBuilder::from_device(device)?.open_stream_or_fallback()
+            OutputStreamBuilder::from_device(device)?
+                .with_error_callback(on_error)
+                .open_stream_or_fallback()
         })
         .map_err(|error| refused(error.to_string()))?;
     stream.log_on_drop(false);
-    stream.mixer().add(Tap {
-        line,
-        piece: [0.; PIECE],
-        next: PIECE,
-    });
-    Ok(stream)
+    stream.mixer().add(Tap::new(line, listener));
+    Ok(Streams::One {
+        _stream: stream,
+        name,
+        is_gone,
+    })
 }
 
 #[cfg(test)]
