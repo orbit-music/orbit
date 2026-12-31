@@ -65,6 +65,22 @@ pub fn cache_folder() -> io::Result<PathBuf> {
     }
 }
 
+/// Where notes about problems go. On macOS, the Console app shows them too.
+pub fn log_folder() -> io::Result<PathBuf> {
+    let home = || std::env::home_dir().ok_or(io::ErrorKind::NotFound);
+    let set = |name| std::env::var_os(name).map(PathBuf::from);
+    if cfg!(windows) {
+        let app_data = set("LOCALAPPDATA").ok_or(io::ErrorKind::NotFound)?;
+        Ok(app_data.join("Orbit Music").join("Logs"))
+    } else if cfg!(target_os = "macos") {
+        Ok(home()?.join("Library/Logs/Orbit Music"))
+    } else {
+        let states = set("XDG_STATE_HOME").filter(|path| path.is_absolute());
+        let states = states.map_or_else(|| home().map(|home| home.join(".local/state")), Ok)?;
+        Ok(states.join("orbit-music"))
+    }
+}
+
 /// Where the programs are that the app got for itself. They belong to this computer, so on Windows
 /// they do not follow the person to others like the settings may.
 pub fn programs_folder() -> io::Result<PathBuf> {
