@@ -125,6 +125,11 @@ impl Library {
         self.source.is_some()
     }
 
+    /// Who is signed in.
+    pub fn username(&self) -> Option<String> {
+        self.source.as_ref().map(spotify::Library::username)
+    }
+
     /// Says whether a library is on its way.
     pub fn set_connecting(&mut self, connecting: bool, cx: &mut Context<Self>) {
         if self.connecting != connecting {

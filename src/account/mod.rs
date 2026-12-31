@@ -16,6 +16,7 @@ use crate::{
     library::{Library, say},
     local::{self, Local, Picture},
     player::Playback,
+    search::forget_recent,
     settings,
     spotify::{
         self, Connection, Error, Events, Login, MusicSource, Obstacle, Player, ProfileEditor,
@@ -441,6 +442,7 @@ impl Account {
         self.forget(None, cx);
         self.playback
             .update(cx, |playback, _| playback.forget_left_off());
+        forget_recent();
     }
 
     fn fail(&mut self, error: Error, cx: &mut Context<Self>) {
