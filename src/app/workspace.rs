@@ -23,8 +23,8 @@ use crate::{
     },
     lyrics::{CloseLyrics, LyricsScreen, ToggleLyrics},
     player::{
-        NextTrack, Playback, PlayerBar, PreviousTrack, QUEUE_WIDTH, QueuePanel, ToggleMute,
-        TogglePlay, ToggleQueue, open_setup,
+        NextTrack, NowPlaying, Playback, PlayerBar, PreviousTrack, QUEUE_WIDTH, QueuePanel,
+        ToggleMute, TogglePlay, ToggleQueue, open_setup,
     },
     search::{OpenSearch, SearchPage},
     settings::{self, OpenSettings, Section, StartPage, SwipeAction},
@@ -101,6 +101,7 @@ pub struct Workspace {
     /// The song that played last.
     heard: Option<SharedString>,
     saving: Task<()>,
+    _now_playing: Entity<NowPlaying>,
 }
 
 /// Marks the note at the bottom, so that the next one takes its place.
@@ -240,6 +241,7 @@ impl Workspace {
         let queue = cx.new(|cx| QueuePanel::new(playback.clone(), library.clone(), cx));
         let player_bar = cx.new(|cx| PlayerBar::new(playback.clone(), library.clone(), window, cx));
         let lyrics = cx.new(|cx| LyricsScreen::new(playback.clone(), library.clone(), cx));
+        let now_playing = cx.new(|cx| NowPlaying::new(playback.clone(), window, cx));
         Self {
             focus,
             account,
@@ -260,6 +262,7 @@ impl Workspace {
             memory,
             heard: None,
             saving: Task::ready(()),
+            _now_playing: now_playing,
         }
     }
 

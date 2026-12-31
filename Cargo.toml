@@ -108,7 +108,10 @@ features = ["rodio-backend"]
 git = "https://github.com/orbit-music/orbit-librespot"
 branch = "orbit"
 
-# For the Dock icon.
+# For the Dock icon, the media keys and what Control Center shows.
+[target.'cfg(target_os = "macos")'.dependencies.block2]
+version = "0.6"
+
 [target.'cfg(target_os = "macos")'.dependencies.objc2]
 version = "0.6"
 
@@ -120,7 +123,36 @@ features = ["std", "NSApplication", "NSImage", "NSResponder"]
 [target.'cfg(target_os = "macos")'.dependencies.objc2-foundation]
 version = "0.3"
 default-features = false
-features = ["std", "NSData"]
+features = ["std", "NSData", "NSDictionary", "NSString", "NSValue"]
+
+[target.'cfg(target_os = "macos")'.dependencies.objc2-core-foundation]
+version = "0.3"
+default-features = false
+features = ["std", "CFCGTypes"]
+
+[target.'cfg(target_os = "macos")'.dependencies.objc2-media-player]
+version = "0.3"
+default-features = false
+features = [
+    "std",
+    "block2",
+    "objc2-app-kit",
+    "objc2-core-foundation",
+    "MPMediaItem",
+    "MPNowPlayingInfoCenter",
+    "MPRemoteCommand",
+    "MPRemoteCommandCenter",
+    "MPRemoteCommandEvent",
+]
+
+# For the media keys and what plays on the other systems.
+[target.'cfg(not(target_os = "macos"))'.dependencies.souvlaki]
+version = "0.9"
+default-features = false
+features = ["use_zbus"]
+
+[target.'cfg(windows)'.dependencies.raw-window-handle]
+version = "0.6"
 
 # For the icon of the program itself.
 [target.'cfg(windows)'.build-dependencies.winresource]

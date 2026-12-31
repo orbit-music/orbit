@@ -2,6 +2,7 @@
 
 mod clock;
 mod left_off;
+mod now_playing;
 mod playback;
 mod player_bar;
 mod queue_panel;
@@ -10,6 +11,7 @@ mod setup;
 mod spectrum;
 
 pub use left_off::Keeper;
+pub use now_playing::NowPlaying;
 pub use playback::{Habits, Playback};
 pub use player_bar::PlayerBar;
 pub use queue_panel::{QueuePanel, WIDTH as QUEUE_WIDTH};

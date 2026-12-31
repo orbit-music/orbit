@@ -379,6 +379,11 @@ impl Playback {
             .clamp(0., self.duration())
     }
 
+    /// Seconds into the current track, wherever the person is dragging to.
+    pub fn progress(&self) -> f32 {
+        self.clock.position().clamp(0., self.duration())
+    }
+
     /// The current track's length in seconds.
     pub fn duration(&self) -> f32 {
         self.track.as_ref().map_or(0., |track| track.duration)
@@ -386,6 +391,11 @@ impl Playback {
 
     pub fn is_playing(&self) -> bool {
         self.playing
+    }
+
+    /// Whether it plays and does not have to load first.
+    pub fn is_moving(&self) -> bool {
+        self.playing && self.loading.is_none()
     }
 
     pub fn is_starting(&self) -> bool {
@@ -473,6 +483,20 @@ impl Playback {
                 Some(songs) => self.play_all(songs),
                 None => self.start(Source::LikedSongs),
             }
+        }
+    }
+
+    /// Plays, unless it does already or is about to.
+    pub fn resume(&mut self) {
+        if !self.playing && self.loading.is_none() {
+            self.toggle_play();
+        }
+    }
+
+    /// Pauses, unless nothing plays.
+    pub fn pause(&mut self) {
+        if self.playing || self.loading.is_some() {
+            self.toggle_play();
         }
     }
 
