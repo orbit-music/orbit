@@ -15,7 +15,7 @@ use gpui_kit::{
 
 use super::new_picture::{MIN_SIZE as MIN_PICTURE_SIZE, NewPicture, Square};
 
-const VIEW_SIZE: Pixels = px(260.);
+const VIEW_SIZE: Pixels = px(220.);
 const MAX_ZOOM: f32 = 5.;
 /// How much one pixel of scrolling zooms.
 const SCROLL_SPEED: f32 = 0.004;
