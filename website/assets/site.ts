@@ -418,22 +418,44 @@ function startBars() {
 function startLyrics() {
   const list = find(".lines ol");
   const lines = [...list.children] as HTMLElement[];
-  const LINE = 2.8;
+  /** The singer takes a breath after each line. */
+  const BREATH = 0.35;
+  /** How long it takes to fade out at the end and in again at the start. */
+  const FADE = 0.5;
+  let length = 0;
+  const parts = lines.map((line) => {
+    const start = length;
+    const isPause = line.className === "pause";
+    const words = (isPause ? [line] : [...line.children] as HTMLElement[]).map((element) => {
+      const seconds = Number(element.dataset.seconds);
+      length += seconds;
+      return { element, start: length - seconds, seconds };
+    });
+    length += isPause ? 0 : BREATH;
+    return { start, words };
+  });
   let current = -1;
   const show = (now: number) => {
     current = now;
-    lines.forEach((line, ix) => line.style.setProperty("--away", `${min(3, abs(ix - now))}`));
+    lines.forEach((line, ix) => {
+      line.classList.toggle("over", ix < now);
+      line.style.setProperty("--away", `${min(3, abs(ix - now))}`);
+    });
     list.style.transform = `translateY(${-lines[now].offsetTop - lines[now].offsetHeight / 2}px)`;
   };
   animate(find(".lyrics"), (seconds) => {
-    const at = calm.matches ? 1.5 : (seconds / LINE) % lines.length;
-    const now = Math.floor(at);
-    if (now !== current) show(now);
-    // The singer takes a breath at the end of a line.
-    const sung = clamp((at - now) / 0.85);
-    lines.forEach((line, ix) =>
-      line.style.setProperty("--sung", `${ix < now ? 1 : ix > now ? 0 : sung}`)
-    );
+    const at = calm.matches ? parts[2].start + 1 : seconds % length;
+    const now = parts.findLastIndex((part) => part.start <= at);
+    if (now !== current) {
+      // It is out of sight when it goes back to the start.
+      list.classList.toggle("back", now < current);
+      show(now);
+    }
+    for (const word of parts.flatMap((part) => part.words)) {
+      word.element.style.setProperty("--sung", `${clamp((at - word.start) / word.seconds)}`);
+    }
+    const seen = calm.matches ? 1 : clamp(min(at, length - at) / FADE);
+    list.style.opacity = `${seen}`;
   });
   addEventListener("resize", () => show(max(0, current)));
 }

@@ -171,7 +171,7 @@ section + section { padding: var(--between) var(--edge) 0; }
 .moment i { width: 100%; height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--accent) 30.5%, var(--line) 0); }
 
 .lyrics {
-  display: grid; grid-template-columns: 2fr 3fr; gap: clamp(28px, 4.5vw, 56px); align-items: center;
+  display: grid; grid-template-columns: 3fr 5fr; gap: clamp(28px, 4.5vw, 56px); align-items: center;
   max-width: var(--wide); margin: 40px auto 0; padding: clamp(22px, 3.6vw, 44px);
   border-radius: 22px; overflow: hidden; color: #fff;
   background:
@@ -183,17 +183,29 @@ section + section { padding: var(--between) var(--edge) 0; }
 .cover img { width: 100%; margin-bottom: 14px; border-radius: 12px; }
 .cover strong, .cover span { display: block; }
 .cover span { color: #ffffffa6; font-size: 15px; }
-.lines { height: clamp(210px, 24vw, 290px); overflow: hidden; mask: linear-gradient(transparent, #000 25%, #000 75%, transparent); }
+.lines { height: clamp(290px, 36vw, 400px); overflow: hidden; mask: linear-gradient(transparent, #000 22%, #000 78%, transparent); }
 .lines ol { position: relative; top: 50%; transition: transform .7s cubic-bezier(.3, .8, .3, 1); }
 .lines li {
-  --sung: 0; --away: 1;
-  width: fit-content; padding: .22em 0;
-  font-size: clamp(20px, 2.2vw, 27px); font-weight: 600; line-height: 1.2; letter-spacing: -.02em;
-  color: transparent; background-clip: text; -webkit-background-clip: text;
-  background-image: linear-gradient(90deg, #fff calc(var(--sung) * 112% - 12%), #ffffff61 calc(var(--sung) * 112%));
-  opacity: calc(1 - var(--away) * .24);
+  --away: 1;
+  width: fit-content; padding: .28em 0;
+  font-size: clamp(27px, 3.7vw, 42px); font-weight: 600; line-height: 1.2; letter-spacing: -.025em;
+  opacity: calc(1 - max(0, var(--away) - 1) * .3);
   transition: opacity .7s;
 }
+/* As dim as the lines to come, so that only one stands out. */
+.lines .over { opacity: calc(.5 - var(--away) * .12); }
+.lines .back, .lines .back li { transition: none; }
+.lines span {
+  --sung: 0; --lit: calc(var(--sung) * (100% + .5em));
+  color: transparent; background-clip: text; -webkit-background-clip: text;
+  background-image: linear-gradient(90deg, #fff calc(var(--lit) - .5em), #ffffff61 var(--lit));
+}
+/* Three dots that fill up until the singing goes on, as in the app. */
+.lines .pause { --sung: 0; display: flex; align-items: center; gap: .24em; height: 1.76em; }
+.pause i { --dot: 0; width: .32em; height: .32em; border-radius: 50%; background: #fff; opacity: calc(.25 + .75 * clamp(0, var(--sung) * 3 - var(--dot), 1)); animation: breathe 2.4s ease-in-out infinite; }
+.pause i:nth-child(2) { --dot: 1; }
+.pause i:nth-child(3) { --dot: 2; }
+@keyframes breathe { 50% { transform: scale(1.2); } }
 
 .columns h3 { margin-top: 22px; }
 #bars { display: block; width: 100%; height: 184px; padding: 0; cursor: pointer; }
@@ -277,7 +289,7 @@ footer p { font-size: 15px; }
   .planets { grid-template-columns: repeat(3, 1fr); margin-inline: -8px; }
   .planets canvas:nth-child(n + 4) { display: none; }
   /* Every line of the song fits. */
-  .lines li { font-size: clamp(15px, 4.8vw, 24px); }
+  .lines li { font-size: clamp(20px, 6.7vw, 42px); }
   footer nav { gap: 12px 20px; flex-wrap: wrap; font-size: 14px; }
   footer p { font-size: 14px; }
   #bars { height: 140px; }
@@ -285,5 +297,5 @@ footer p { font-size: 15px; }
 
 @media (prefers-reduced-motion: reduce) {
   :root { scroll-behavior: auto; }
-  *, ::after { transition: none !important; }
+  *, ::after { transition: none !important; animation: none !important; }
 }
