@@ -43,7 +43,8 @@ pub struct Connection {
     pub premium: bool,
     /// Where the player gets its audio.
     pub source: MusicSource,
-    pub playback: Result<(Player, Events), Obstacle>,
+    /// Nothing if the one from before the connection was lost goes on.
+    pub playback: Option<Result<(Player, Events), Obstacle>>,
     pub youtube: YouTubePlayers,
     /// Resolves when the connection is over. Dropping it ends the connection.
     pub closed: oneshot::Receiver<()>,
@@ -59,6 +60,13 @@ pub struct YouTubePlayers {
 impl YouTubePlayers {
     pub async fn open(self, volume: f32) -> Result<Result<(Player, Events), Obstacle>, Error> {
         runtime::spawn(async move { self.start(volume) }).await
+    }
+
+    /// Lets a player that is there go on with this connection.
+    pub fn take_over(&self, player: &Player) {
+        if let Player::Direct(player) = player {
+            player.reconnect(self.session.clone(), self.library.clone());
+        }
     }
 
     fn start(&self, volume: f32) -> Result<Result<(Player, Events), Obstacle>, Error> {
@@ -81,12 +89,14 @@ pub struct Profile {
     pub picture: Option<Vec<u8>>,
 }
 
-/// Connects, with the player starting out with this sound and `volume` (0 to 1).
+/// Connects, with the player starting out with this sound and `volume` (0 to 1). If there is a
+/// player with audio from YouTube already, no other one is made for that.
 pub async fn connect(
     login: Login,
     chosen: Option<MusicSource>,
     sound: Sound,
     volume: f32,
+    has_player: bool,
 ) -> Result<Connection, Error> {
     runtime::spawn(async move {
         let config = SessionConfig {
@@ -110,11 +120,16 @@ pub async fn connect(
         };
         let source = MusicSource::chosen_or_best(chosen, premium);
         let playback = match source {
-            MusicSource::YouTube => youtube.start(volume)?,
-            MusicSource::Spotify if premium => {
-                Ok(start_player(&session, credentials.clone(), sound, volume).await?)
-            }
-            MusicSource::Spotify => Err(Obstacle::NeedsPremium),
+            MusicSource::YouTube if has_player => None,
+            MusicSource::YouTube => Some(youtube.start(volume)?),
+            MusicSource::Spotify if premium => Some(Ok(start_player(
+                &session,
+                credentials.clone(),
+                sound,
+                volume,
+            )
+            .await?)),
+            MusicSource::Spotify => Some(Err(Obstacle::NeedsPremium)),
         };
         Ok(Connection {
             login: Login {

@@ -51,6 +51,8 @@ enum Command {
     /// Replaces everything that was put in the queue.
     Enqueue(Vec<String>),
     Jump(Spot),
+    /// The connection to Spotify is a new one.
+    Reconnect(Session, Library),
 }
 
 /// Plays until this is dropped.
@@ -131,6 +133,11 @@ impl DirectPlayer {
 
     pub fn jump(&self, spot: Spot) {
         self.send(Command::Jump(spot));
+    }
+
+    /// Asks Spotify over this connection from now on. The music goes on, as it is from YouTube.
+    pub fn reconnect(&self, session: Session, library: Library) {
+        self.send(Command::Reconnect(session, library));
     }
 
     pub fn set_volume(&self, volume: f32) {
@@ -335,6 +342,10 @@ impl Director {
                     self.failures = 0;
                     self.load(0);
                 }
+            }
+            Command::Reconnect(session, library) => {
+                self.session = session;
+                self.library = library;
             }
             Command::Prepare(uri) => {
                 let under_way = [&self.ahead, &self.pointed];

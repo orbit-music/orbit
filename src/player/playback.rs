@@ -11,7 +11,7 @@ use super::{clock::Clock, left_off::LeftOff};
 use crate::{
     spotify::{
         self, Event, Events, Meter, Obstacle, PlayOptions, Player, Repeat, Resume, Sound, Source,
-        Spot, UpNext,
+        Spot, UpNext, YouTubePlayers,
     },
     ui::picture,
 };
@@ -189,6 +189,11 @@ impl Playback {
             None => {}
         }
         cx.notify();
+    }
+
+    /// Goes on with a new connection to Spotify, without a break in the music.
+    pub fn reconnect(&self, players: &YouTubePlayers) {
+        self.command(|player| players.take_over(player));
     }
 
     /// Stops the music, which cannot play again until this is out of the way.

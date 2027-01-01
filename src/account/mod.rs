@@ -27,6 +27,9 @@ use crate::{
 
 /// A connection lost sooner than this is not restored at once, which could go on forever.
 const STABLE_AFTER: Duration = Duration::from_secs(30);
+/// Spotify closes connections now and then. This many attempts to get another one can fail before
+/// the person hears about it.
+const QUIET_ATTEMPTS: usize = 3;
 /// How long to wait before trying to reach Spotify again. It stays with the last one.
 const TRY_AGAIN_AFTER: [u64; 5] = [5, 10, 20, 40, 60];
 
@@ -457,15 +460,39 @@ impl Account {
         }
     }
 
-    /// Says that Spotify cannot be reached, and tries again by itself until it can.
+    /// Gets another connection without a word, since most of the app goes on without one. Only
+    /// Spotify's own player ends with it.
+    fn reconnect(&mut self, was_stable: bool, cx: &mut Context<Self>) {
+        if !self.has_youtube_player() {
+            self.playback.update(cx, Playback::disconnect);
+        }
+        if was_stable {
+            self.attempts = 0;
+            self.try_again(Duration::ZERO, cx);
+        } else {
+            self.lose_touch(cx);
+        }
+    }
+
+    /// Whether music comes from YouTube, which does not need the connection.
+    fn has_youtube_player(&self) -> bool {
+        matches!(&self.status, Status::SignedIn(user) if user.source == MusicSource::YouTube)
+    }
+
+    /// Tries to reach Spotify again by itself until it can, and says so if that takes long.
     fn lose_touch(&mut self, cx: &mut Context<Self>) {
-        self.set_status(Status::Unavailable, cx);
+        let is_quiet = matches!(self.status, Status::SignedIn(_)) && self.attempts < QUIET_ATTEMPTS;
+        if !is_quiet {
+            self.set_status(Status::Unavailable, cx);
+        }
         let wait = TRY_AGAIN_AFTER[self.attempts.min(TRY_AGAIN_AFTER.len() - 1)];
         self.attempts += 1;
+        self.try_again(Duration::from_secs(wait), cx);
+    }
+
+    fn try_again(&mut self, wait: Duration, cx: &mut Context<Self>) {
         self.task = cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_secs(wait))
-                .await;
+            cx.background_executor().timer(wait).await;
             // The status stays as it is meanwhile, or the app would flicker with every attempt.
             let Ok(saved) = this.update(cx, |_, cx| storage::load(cx)) else {
                 return;
@@ -542,9 +569,10 @@ fn told(cx: &mut App, change: impl FnOnce(&mut Local)) {
 
 /// Signs in with `login`, saves it, and stays until the connection is over.
 async fn connect(this: WeakEntity<Account>, login: Login, cx: &mut AsyncApp) {
-    let Ok((chosen, sound, volume)) = this.read_with(cx, |this, cx| {
+    let Ok((has_player, chosen, sound, volume)) = this.read_with(cx, |this, cx| {
         let playback = this.playback.read(cx);
         (
+            this.has_youtube_player(),
             this.chosen_source,
             playback.sound(),
             playback.audible_volume(),
@@ -552,7 +580,8 @@ async fn connect(this: WeakEntity<Account>, login: Login, cx: &mut AsyncApp) {
     }) else {
         return;
     };
-    let connection = match spotify::connect(login.clone(), chosen, sound, volume).await {
+    let connection = match spotify::connect(login.clone(), chosen, sound, volume, has_player).await
+    {
         Ok(connection) => connection,
         Err(error) => {
             let _ = this.update(cx, |this, cx| this.fail(error, cx));
@@ -578,14 +607,15 @@ async fn connect(this: WeakEntity<Account>, login: Login, cx: &mut AsyncApp) {
         }
     }
     let _ = this.update(cx, |this, cx| {
-        if let Ok((player, _)) = &player {
+        if let Some(Ok((player, _))) = &player {
             // It may have changed while connecting.
             player.set_sound(this.playback.read(cx).sound());
         }
         local::open(library.username(), cx);
         let after_closing = settings::get(cx).pick_up_where_left_off;
-        this.playback.update(cx, |playback, _| {
-            playback.recall(library.username(), after_closing);
+        this.playback.update(cx, |playback, _| match &player {
+            Some(_) => playback.recall(library.username(), after_closing),
+            None => playback.reconnect(&youtube),
         });
         let on_spotify = (
             SharedString::from(profile.name),
@@ -604,20 +634,17 @@ async fn connect(this: WeakEntity<Account>, login: Login, cx: &mut AsyncApp) {
         this.set_status(Status::SignedIn(user), cx);
         this.library
             .update(cx, |this, cx| this.connect(library, cx));
-        this.set_player(player, cx);
+        if let Some(player) = player {
+            this.set_player(player, cx);
+        }
         // It may have changed while connecting, too.
         this.follow_source(cx);
     });
 
     let connected = Instant::now();
     let _ = closed.await;
-    log::warn!("The connection to Spotify was lost");
+    log::warn!("The connection to Spotify was lost, getting another one");
     let _ = this.update(cx, |this, cx| {
-        if connected.elapsed() > STABLE_AFTER {
-            this.attempts = 0;
-            this.restore(cx);
-        } else {
-            this.lose_touch(cx);
-        }
+        this.reconnect(connected.elapsed() > STABLE_AFTER, cx);
     });
 }
