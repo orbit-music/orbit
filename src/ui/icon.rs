@@ -5,7 +5,7 @@ use gpui_kit::{SharedString, component::IconNamed};
 macro_rules! glyphs {
     ($($variant:ident => $file:literal),* $(,)?) => {
         /// Every icon the app draws. Sources live in `assets/icons` (Lucide, ISC license, except
-        /// for our own logo and those of Spotify, PayPal and YouTube).
+        /// for our own logo and those of Spotify, Ko-fi and YouTube).
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum Glyph {
             $($variant),*
@@ -40,7 +40,6 @@ glyphs! {
     ChevronDown => "chevron-down",
     ChevronRight => "chevron-right",
     Close => "x",
-    Coffee => "coffee",
     Disc => "disc-3",
     Download => "download",
     Ellipsis => "ellipsis",
@@ -50,6 +49,7 @@ glyphs! {
     HeartRight => "heart-right",
     History => "history",
     House => "house",
+    KoFi => "ko-fi",
     Laptop => "laptop",
     Library => "library",
     ListEnd => "list-end",
@@ -61,7 +61,6 @@ glyphs! {
     MicVocal => "mic-vocal",
     PanelLeft => "panel-left",
     Pause => "pause-filled",
-    PayPal => "paypal",
     Pencil => "pencil",
     Play => "play-filled",
     Plus => "plus",

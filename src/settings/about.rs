@@ -19,27 +19,14 @@ const MAKER_PAGE: &str = "https://github.com/krixiup";
 /// Readable on dark and light themes alike.
 const LINK: u32 = 0x427df0;
 
-/// Pages where people can support the app.
-const SUPPORT: [(Brand, &str); 2] = [
-    (
-        Brand {
-            label: "Buy me a coffee",
-            glyph: Glyph::Coffee,
-            color: 0xffdd00,
-            text: 0x000000,
-        },
-        "https://buymeacoffee.com/krixiup",
-    ),
-    (
-        Brand {
-            label: "PayPal",
-            glyph: Glyph::PayPal,
-            color: 0x0070ba,
-            text: 0xffffff,
-        },
-        "https://paypal.me/krixiup",
-    ),
-];
+/// Where people can support the app.
+const SUPPORT: Brand = Brand {
+    label: "Support on Ko-fi",
+    glyph: Glyph::KoFi,
+    color: 0x72a4f2,
+    text: 0x202020,
+};
+const SUPPORT_PAGE: &str = "https://ko-fi.com/krixiup";
 
 pub fn about(cx: &App) -> impl IntoElement {
     let theme = cx.theme();
@@ -78,10 +65,10 @@ pub fn about(cx: &App) -> impl IntoElement {
                 .child(maker(cx)),
         )
         .child(
-            h_flex().pt_4().gap_2().children(
-                SUPPORT.map(|(brand, page)| {
-                    brand.button(cx).on_click(move |_, _, cx| cx.open_url(page))
-                }),
+            div().pt_4().child(
+                SUPPORT
+                    .picture_button(cx)
+                    .on_click(|_, _, cx| cx.open_url(SUPPORT_PAGE)),
             ),
         )
 }
