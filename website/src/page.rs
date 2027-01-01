@@ -18,6 +18,8 @@ const SUMMARY: [&str; 2] = [
     "A free, open source desktop player for Spotify.",
     "Zero telemetry, and far lighter on memory than Spotify.",
 ];
+/// The picture that other apps show with a link.
+pub const PREVIEW: &str = "images/midnight.jpg";
 pub const PRIVACY: &str = "privacy.html";
 pub const NEWS: &str = "news.html";
 const NO_RELEASE: &str = "No releases yet. Orbit is still in development.";
@@ -285,7 +287,7 @@ fn head(title: &str, description: &str, file: &str, scripted: bool) -> Html {
             meta property="og:description" content=(description);
             meta property="og:type" content="website";
             meta property="og:url" content=(address);
-            meta property="og:image" content={ (ADDRESS) "images/midnight.jpg" };
+            meta property="og:image" content={ (ADDRESS) (PREVIEW) };
             meta name="twitter:card" content="summary_large_image";
             link rel="icon" href="images/planet.svg" type="image/svg+xml";
             link rel="stylesheet" href=(FONT);

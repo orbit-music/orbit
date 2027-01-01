@@ -8,6 +8,7 @@ use std::{
 };
 
 use crate::{
+    config::ADDRESS,
     github::{Downloads, Person, Published},
     page,
     script::to_javascript,
@@ -45,13 +46,15 @@ pub fn write(out: &Path, data: &Data) -> Result<(), Box<dyn std::error::Error>> 
         files.push((file, javascript));
     }
     let version = version(&files);
+    let preview = preview_link(&fs::read(assets.join(page::PREVIEW))?);
     files.push(("index.html", page::render(data).into_string()));
     files.push((page::PRIVACY, page::render_privacy(data).into_string()));
     if let Some(news) = page::render_news(data) {
         files.push((page::NEWS, news.into_string()));
     }
     for (name, content) in &files {
-        fs::write(out.join(name), stamp(content, &version))?;
+        let content = content.replace(&format!("{ADDRESS}{}", page::PREVIEW), &preview);
+        fs::write(out.join(name), stamp(&content, &version))?;
     }
     for image in fs::read_dir(assets.join("images"))? {
         let image = image?;
@@ -65,11 +68,16 @@ pub fn write(out: &Path, data: &Data) -> Result<(), Box<dyn std::error::Error>> 
     Ok(())
 }
 
-/// Another one whenever the style or a script is another one.
-fn version(files: &[(&str, String)]) -> String {
+/// Another one whenever any of the files is another one.
+fn version(files: &(impl Hash + ?Sized)) -> String {
     let mut hasher = DefaultHasher::new();
     files.hash(&mut hasher);
     format!("{:08x}", hasher.finish() as u32)
+}
+
+/// Other apps keep the picture for as long as it has the same address, so a new one needs another.
+fn preview_link(picture: &[u8]) -> String {
+    format!("{ADDRESS}{}?v={}", page::PREVIEW, version(picture))
 }
 
 /// Browsers keep files for a while. With the version in the links, a new page never comes with a

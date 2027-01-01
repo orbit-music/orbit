@@ -23,4 +23,11 @@ fn pages_only_use_the_style_and_scripts_they_came_with() {
     assert!(home.contains(&format!("\"site.js?v={version}\"")));
     assert!(read("site.js").contains(&format!("\"./system.js?v={version}\"")));
     assert!(read("privacy.html").contains(&format!("\"style.css?v={version}\"")));
+    // The picture for links too, or other apps would go on showing an old one.
+    for name in ["index.html", "privacy.html"] {
+        assert!(
+            read(name).contains("orbit/images/midnight.jpg?v="),
+            "{name}"
+        );
+    }
 }
