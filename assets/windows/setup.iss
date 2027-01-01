@@ -40,7 +40,44 @@ Name: "{autodesktop}\Orbit Music"; Filename: "{app}\Orbit.exe"; AppUserModelID: 
 
 [Run]
 Filename: "{app}\Orbit.exe"; Description: "{cm:LaunchProgram,Orbit Music}"; Flags: nowait postinstall skipifsilent
+; After an update, which asks nothing.
+Filename: "{app}\Orbit.exe"; Flags: nowait; Check: IsUpdate
 
 [UninstallDelete]
 ; Saved songs and yt-dlp, which the app can get again. The settings stay.
 Type: filesandordirs; Name: "{localappdata}\Orbit Music"
+
+[Code]
+function OpenProcess(Access: DWORD; Inherit: BOOL; Id: DWORD): THandle;
+  external 'OpenProcess@kernel32.dll stdcall';
+function WaitForSingleObject(Handle: THandle; Milliseconds: DWORD): DWORD;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function CloseHandle(Handle: THandle): BOOL;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+{ The app starts this with /after= and its own process ID. See src/update.rs. }
+function RunningApp: Integer;
+begin
+  Result := StrToIntDef(ExpandConstant('{param:after|0}'), 0);
+end;
+
+function IsUpdate: Boolean;
+begin
+  Result := RunningApp <> 0;
+end;
+
+{ Its file cannot be replaced while it runs, so this lets it quit first. }
+function InitializeSetup: Boolean;
+var
+  App: THandle;
+begin
+  Result := True;
+  if not IsUpdate then
+    Exit;
+  App := OpenProcess($00100000 { SYNCHRONIZE }, False, RunningApp);
+  if App <> 0 then
+  begin
+    WaitForSingleObject(App, 15000);
+    CloseHandle(App);
+  end;
+end;

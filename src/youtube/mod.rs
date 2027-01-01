@@ -15,7 +15,7 @@ use std::fmt;
 pub use audio::{Audio, Progress as Arrival, Reader};
 pub use cache::{SavedSongs, clear as clear_saved, forget, keep as keep_saved, set_limit};
 pub use download::{is_available, warm_up};
-pub use install::{Problem, Progress, install, installed, keep_up_to_date, megabytes, remove};
+pub use install::{install, installed, keep_up_to_date, megabytes, remove};
 pub use search::Wanted;
 
 /// Keeps Windows from showing a terminal for a program.

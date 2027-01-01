@@ -20,9 +20,10 @@ use gpui_kit::{
 use super::Playback;
 use crate::{
     account::{Account, Setup},
+    releases::Progress,
     settings::row,
-    ui::loading_ring,
-    youtube::{self, Progress},
+    ui::progress_ring,
+    youtube,
 };
 
 const WIDTH: Pixels = px(440.);
@@ -141,12 +142,9 @@ fn amount(progress: Progress) -> String {
 
 /// A small ring that fills up, for where there is no room for more.
 pub fn setup_ring(share: f32, size: Pixels, cx: &App) -> ProgressCircle {
-    // Before and after the download, there is no telling how long it takes.
-    let is_known = share > 0. && share < 1.;
-    loading_ring("setup-ring", cx.theme().foreground, cx)
+    progress_ring("setup-ring", share, cx.theme().foreground, cx)
         .accessibility_label(RUNNING)
         .size(size)
-        .when(is_known, |ring| ring.value(share * 100.).loading(false))
 }
 
 /// One line about a download that goes on while the person does something else, and none after it.

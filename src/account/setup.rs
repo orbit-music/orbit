@@ -8,8 +8,9 @@ use tokio::sync::watch;
 use super::{Account, Status};
 use crate::{
     library::say,
+    releases::{Problem, Progress},
     spotify::{MusicSource, Obstacle, spawn},
-    youtube::{self, Problem, Progress},
+    youtube,
 };
 
 /// How often the progress shown moves on.

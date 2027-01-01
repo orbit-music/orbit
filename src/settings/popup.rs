@@ -1,6 +1,6 @@
 use gpui_kit::{
-    Anchor, AnyElement, App, ClickEvent, Context, Div, Entity, Pixels, Point, ScrollHandle,
-    SharedString, Task, Window,
+    Anchor, AnyElement, App, Context, Div, Entity, Pixels, Point, ScrollHandle, SharedString, Task,
+    Window,
     base::{Button as Pressable, InteractiveElementExt, ScrollBounce, Transition, transition},
     component::{
         ActiveTheme, Disableable, Icon, Selectable, Side, Sizable, WindowExt,
@@ -30,7 +30,7 @@ use super::{
     storage::{Usage, size, storage_bar},
     store::{self, get, observe_in_view},
     theme_editor::ThemeEditor,
-    updates::{self, Updates, update_button},
+    updates::{Updates, update_button},
 };
 use crate::{
     account::Account,
@@ -124,7 +124,7 @@ struct Popup {
     measuring: Task<()>,
     /// How much of the bar they fill right now.
     shares: [f32; 2],
-    updates: Updates,
+    updates: Entity<Updates>,
     log: Entity<SaveLog>,
 }
 
@@ -154,6 +154,8 @@ impl Popup {
             }
         })
         .detach();
+        let updates = Updates::shared(cx);
+        cx.observe(&updates, |_, _, cx| cx.notify()).detach();
         let scroll = ScrollHandle::new();
         let mut this = Self {
             section,
@@ -167,7 +169,7 @@ impl Popup {
             limit: get(cx).saved_songs_gb,
             measuring: Task::ready(()),
             shares: [0.; 2],
-            updates: Updates::Unknown,
+            updates,
             log: cx.new(|_| SaveLog::new()),
         };
         this.measure(cx);
@@ -284,7 +286,7 @@ impl Popup {
             // The labels line up with the title.
             .ml(-px(10.))
             .children(groups)
-            .child(update_button(&self.updates, cx.listener(Self::look_for_updates), cx).mt_auto())
+            .child(update_button(&self.updates, cx).mt_auto())
     }
 
     fn render_music_source(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -599,20 +601,6 @@ impl Popup {
             ))
             .child(self.log.clone());
         groups().child(app).child(changes)
-    }
-
-    fn look_for_updates(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
-        self.updates = Updates::Looking(cx.spawn(async move |this, cx| {
-            let found = updates::look().await;
-            if let Err(problem) = &found {
-                log::warn!("Could not look for updates: {problem}");
-            }
-            let _ = this.update(cx, |this, cx| {
-                this.updates = Updates::Known(found);
-                cx.notify();
-            });
-        }));
-        cx.notify();
     }
 }
 

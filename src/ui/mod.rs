@@ -27,7 +27,7 @@ pub use icon_button::{icon_button, icon_toggle};
 pub use measure::track_width;
 pub use new_picture::{NewPicture, PictureProblem, choose_picture};
 pub use picture::picture;
-pub use ring::loading_ring;
+pub use ring::{loading_ring, progress_ring};
 pub use section_title::{folding_title, section_title};
 pub use skeleton::{bone, fade_in, pulse, text_bone};
 pub use time::timestamp;
