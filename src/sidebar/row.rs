@@ -64,6 +64,7 @@ impl RenderOnce for Row {
         } else {
             theme.sidebar_foreground
         };
+        let selected = self.selected;
         let title_opacity = layout::title_opacity(self.expansion);
         let height = match &self.page {
             Page::Collection(_) => layout::PLAYLIST_HEIGHT,
@@ -98,8 +99,11 @@ impl RenderOnce for Row {
             .focus_visible(move |style| style.border_color(ring))
             .overflow_hidden()
             .text_color(color)
-            .when(!self.selected, |this| {
-                this.hover(move |style| style.bg(hover).text_color(bright))
+            // The selected row needs this too, although it looks the same. Without it, the row would
+            // not notice the pointer leave, and stay bright once another one is selected.
+            .hover(move |style| {
+                let style = style.text_color(bright);
+                if selected { style } else { style.bg(hover) }
             })
             .when(title_opacity == 0., |this| {
                 let title = title.clone();
