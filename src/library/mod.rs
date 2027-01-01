@@ -4,6 +4,7 @@ mod artwork;
 mod card;
 mod collection_page;
 mod edits;
+mod follows;
 mod library_page;
 mod like_button;
 mod like_effect;

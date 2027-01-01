@@ -27,6 +27,8 @@ const IMAGE_ADDRESS: &str = "orbit://images/";
 pub struct Local {
     /// The latest first.
     likes: Vec<Like>,
+    /// Artists who are followed or not, the latest first.
+    follows: Vec<Follow>,
     /// Playlists that Spotify knows nothing of, the latest first.
     made: Vec<Made>,
     /// Other people's playlists in the library, the latest first.
@@ -46,6 +48,12 @@ struct Like {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Follow {
+    artist: Saved,
+    followed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Made {
     uri: String,
     name: String,
@@ -54,8 +62,9 @@ struct Made {
     songs: Vec<String>,
 }
 
+/// A playlist or an artist, with what there is to show about them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-struct Saved {
+pub struct Saved {
     uri: String,
     name: String,
     detail: String,
@@ -97,6 +106,10 @@ pub enum Change {
     Like {
         uri: String,
         liked: bool,
+    },
+    Follow {
+        artist: Saved,
+        followed: bool,
     },
     Make {
         /// The one it has here.
@@ -222,6 +235,56 @@ impl Local {
         all
     }
 
+    /// Follows an artist or no longer does.
+    pub fn follow(&mut self, artist: &Collection, followed: bool) {
+        self.set_follow(Saved::new(artist), followed);
+    }
+
+    fn set_follow(&mut self, artist: Saved, followed: bool) {
+        let count = self.follows.len();
+        self.follows
+            .retain(|follow| follow.artist.uri != artist.uri || follow.followed == followed);
+        // Otherwise it is back to how it is on Spotify.
+        if self.follows.len() == count {
+            self.forget_follow(&artist.uri);
+            self.follows.insert(0, Follow { artist, followed });
+        }
+    }
+
+    /// More is known about an artist than when they were followed.
+    pub fn describe_follow(&mut self, artist: &Collection) {
+        let mut follows = self.follows.iter_mut();
+        if let Some(follow) = follows.find(|follow| follow.artist.uri == *artist.uri) {
+            follow.artist = Saved::new(artist);
+        }
+    }
+
+    /// These artists are followed on Spotify, so what it knows already is over.
+    pub fn told_follows(&mut self, artists: &[Collection]) {
+        let is_there = |uri: &str| artists.iter().any(|artist| *artist.uri == *uri);
+        self.follows
+            .retain(|follow| is_there(&follow.artist.uri) != follow.followed);
+    }
+
+    /// Spotify has the last word on this artist again.
+    pub fn forget_follow(&mut self, uri: &str) {
+        self.follows.retain(|follow| follow.artist.uri != uri);
+    }
+
+    /// The artists to show, from those who are followed on Spotify.
+    pub fn artists(&self, mut artists: Vec<Collection>) -> Vec<Collection> {
+        let (followed, not): (Vec<_>, Vec<_>) =
+            self.follows.iter().partition(|follow| follow.followed);
+        artists.retain(|artist| !not.iter().any(|not| not.artist.uri == *artist.uri));
+        let here = followed.into_iter().map(|follow| Collection {
+            kind: Kind::Artist,
+            ..follow.artist.collection()
+        });
+        let mut all: Vec<_> = here.filter(|artist| !artists.contains(artist)).collect();
+        all.extend(artists);
+        all
+    }
+
     pub fn version(&self, uri: &str) -> Version {
         if let Some(made) = self.made.iter().find(|made| made.uri == uri) {
             return Version::Made(made.songs.clone());
@@ -255,7 +318,7 @@ impl Local {
         }
     }
 
-    /// Everything that Spotify does not know about playlists and likes, in the order to tell it.
+    /// Everything that Spotify does not know about playlists, likes and artists, in the order to tell it.
     /// What should be first in a list there comes last.
     pub fn changes(&self) -> Vec<Change> {
         let keep = |uri: &String, kept| Change::Keep {
@@ -273,6 +336,10 @@ impl Local {
             uri: like.uri.clone(),
             liked: like.liked,
         });
+        let follows = self.follows.iter().rev().map(|follow| Change::Follow {
+            artist: follow.artist.clone(),
+            followed: follow.followed,
+        });
         let edited = self.edited.iter();
         // Nobody will see those changes.
         let edited = edited.filter(|(uri, _)| !self.removed.contains(uri));
@@ -282,6 +349,7 @@ impl Local {
             .chain(made)
             .chain(edited)
             .chain(likes)
+            .chain(follows)
             .collect()
     }
 
@@ -306,6 +374,14 @@ impl Local {
                 if self.likes.len() == count {
                     // They changed their mind.
                     self.like(uri, !liked);
+                }
+            }
+            Change::Follow { artist, followed } => {
+                let count = self.follows.len();
+                self.forget_follow(&artist.uri);
+                if self.follows.len() == count {
+                    // They changed their mind.
+                    self.set_follow(artist.clone(), !followed);
                 }
             }
             Change::Make { uri, name, songs } => {
@@ -649,6 +725,10 @@ impl Made {
 }
 
 impl Saved {
+    pub fn uri(&self) -> &str {
+        &self.uri
+    }
+
     fn new(playlist: &Collection) -> Self {
         let owned = |urls: &[std::sync::Arc<str>]| urls.iter().map(|url| url.to_string()).collect();
         Self {
@@ -842,6 +922,33 @@ mod tests {
         assert_eq!(local.liked(owned(&["a", "b"])), ["c", "y", "a", "b"]);
         local.told_likes(&owned(&["a", "c"]));
         assert_eq!(local.liked(owned(&["a"])), ["y", "a"]);
+    }
+
+    #[test]
+    fn artists_are_followed_and_unfollowed() {
+        let artist = |uri: &str| Collection {
+            kind: Kind::Artist,
+            ..playlist(uri)
+        };
+        let mut local = Local::default();
+        local.follow(&artist("b"), false);
+        local.follow(&artist("x"), true);
+        let shown = local.artists(vec![artist("a"), artist("b")]);
+        assert_eq!(shown, [artist("x"), artist("a")]);
+        assert!(shown.iter().all(|artist| artist.kind == Kind::Artist));
+
+        // Following someone again while Spotify is told that this is over.
+        let [_, gone] = &local.changes()[..] else {
+            panic!("there are two changes");
+        };
+        let gone = gone.clone();
+        let first = local.changes()[0].clone();
+        local.follow(&artist("b"), true);
+        local.sent(&first, None);
+        assert_eq!(local.artists(Vec::new()), [artist("b"), artist("x")]);
+        local.sent(&gone, None);
+        local.told_follows(&[artist("b")]);
+        assert!(local.is_empty());
     }
 
     #[test]

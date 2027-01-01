@@ -1,6 +1,7 @@
 use std::{collections::HashSet, sync::Arc};
 
-/// The liked songs, with the person's changes before Spotify knows about them.
+/// The liked songs, with the person's changes before Spotify knows about them. The artists they
+/// follow are kept the same way.
 #[derive(Default)]
 pub struct Likes {
     /// The URIs, the latest first. Missing until they are loaded.

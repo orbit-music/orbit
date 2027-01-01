@@ -246,15 +246,25 @@ impl Library {
 
     /// Adds a song to the liked songs or removes it. Doing either twice changes nothing.
     pub async fn set_liked(self, uri: String, liked: bool) -> Result<(), Error> {
+        self.set_saved("collection", uri, liked).await
+    }
+
+    /// Follows an artist or no longer does. Doing either twice changes nothing.
+    pub async fn set_following(self, uri: String, followed: bool) -> Result<(), Error> {
+        self.set_saved("artist", uri, followed).await
+    }
+
+    /// Adds something to one of the person's saved lists, or removes it.
+    async fn set_saved(self, set: &'static str, uri: String, saved: bool) -> Result<(), Error> {
         runtime::spawn(async move {
             let now = SystemTime::now().duration_since(UNIX_EPOCH);
             let change = SavedChange {
                 username: &self.0.username(),
-                set: "collection",
+                set,
                 items: [SavedItem {
                     uri: &uri,
                     added_at: now.unwrap_or_default().as_secs(),
-                    is_removed: !liked,
+                    is_removed: !saved,
                 }],
                 client_update_id: &Uuid::new_v4().simple().to_string(),
             };

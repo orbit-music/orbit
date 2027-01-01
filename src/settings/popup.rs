@@ -561,9 +561,9 @@ impl Popup {
             .child(row(
                 "Save to Spotify",
                 if settings.save_to_spotify {
-                    "Your likes, playlists, and profile are on all your devices"
+                    "Likes, follows, playlists, and profile are on all your devices"
                 } else {
-                    "New likes, playlists, and profile changes stay in Orbit"
+                    "New likes, follows, playlists, and profile changes stay in Orbit"
                 },
                 toggle(
                     "Save to Spotify",

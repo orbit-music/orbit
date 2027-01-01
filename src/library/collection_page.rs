@@ -391,10 +391,25 @@ impl CollectionPage {
                                         .on_click(cx.listener(|this, _, _, cx| this.play_all(cx))),
                                 )
                                 .child(
-                                    icon_button("collection-menu", Glyph::Ellipsis, "More", cx)
-                                        .dropdown_menu(move |view, window, cx| {
-                                            menu.fill(view, window, cx)
-                                        }),
+                                    h_flex()
+                                        .flex_none()
+                                        // Icons are smaller than their buttons. Like this, there is
+                                        // as much space to see on both sides of the heart.
+                                        .when(collection.kind == Kind::Artist, |this| {
+                                            this.ml_1().gap(px(2.))
+                                        })
+                                        .children(self.render_follow(cx))
+                                        .child(
+                                            icon_button(
+                                                "collection-menu",
+                                                Glyph::Ellipsis,
+                                                "More",
+                                                cx,
+                                            )
+                                            .dropdown_menu(move |view, window, cx| {
+                                                menu.fill(view, window, cx)
+                                            }),
+                                        ),
                                 )
                                 .children(self.render_finder(window, cx)),
                         ),

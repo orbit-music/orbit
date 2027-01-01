@@ -46,6 +46,11 @@ pub fn like_label(liked: bool) -> SharedString {
     }
 }
 
+/// What pressing the heart of an artist does.
+pub fn follow_label(followed: bool) -> &'static str {
+    if followed { "Unfollow" } else { "Follow" }
+}
+
 /// Likes the song in a row or takes that back. It only shows under the pointer, unless the person
 /// likes the song already.
 pub fn song_like(library: &Entity<Library>, uri: &str, cx: &App) -> impl IntoElement + use<> {

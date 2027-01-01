@@ -9,6 +9,7 @@ use gpui_kit::{App, Context, EventEmitter, Task, prelude::*};
 use super::{
     Deleted, Open,
     collection_page::Sort,
+    follows::Follows,
     like_effect::{LONGEST, LikeEffect},
     likes::Likes,
     notice::{refuse, say_with_undo},
@@ -40,12 +41,13 @@ pub struct Library {
     /// How the person sorted playlists, until the app closes.
     pub(super) sorts: HashMap<Arc<str>, Sort>,
     albums: Shelf,
-    artists: Shelf,
+    pub(super) artists: Shelf,
+    pub(super) follows: Follows,
     /// Once loaded, so that opening them is instant.
     likes: Likes,
     /// Telling Spotify about likes, by song.
     saving: HashMap<String, Task<()>>,
-    /// The songs the person just liked or no longer likes, and since when.
+    /// The songs and artists the person just liked or no longer likes, and since when.
     effects: Vec<(String, bool, Instant)>,
     /// Says when those are over.
     settling: Task<()>,
@@ -70,7 +72,7 @@ impl Shelf {
     }
 
     /// Old contents are better than none.
-    fn settle(&mut self, loaded: Result<Vec<Collection>, Error>) {
+    pub(super) fn settle(&mut self, loaded: Result<Vec<Collection>, Error>) {
         match loaded {
             Ok(collections) => *self = Shelf::Ready(collections),
             Err(error) => {
@@ -104,6 +106,7 @@ impl Library {
             sorts: HashMap::new(),
             albums: Shelf::Loading,
             artists: Shelf::Loading,
+            follows: Follows::default(),
             likes: Likes::default(),
             saving: HashMap::new(),
             effects: Vec::new(),
@@ -182,7 +185,7 @@ impl Library {
         self.refused.as_ref().is_some_and(|(song, _)| song == uri)
     }
 
-    /// What this song's heart is doing, if the person just pressed it.
+    /// What the heart of this song or artist is doing, if the person just pressed it.
     pub fn like_effect(&self, uri: &str) -> Option<LikeEffect> {
         let mut effects = self.running_effects();
         effects.find_map(|(song, effect)| (song == uri).then_some(effect))
@@ -203,7 +206,8 @@ impl Library {
         })
     }
 
-    fn start_effect(&mut self, uri: &str, liked: bool, cx: &mut Context<Self>) {
+    /// Begins what the heart of a song or an artist does.
+    pub(super) fn start_effect(&mut self, uri: &str, liked: bool, cx: &mut Context<Self>) {
         self.effects
             .retain(|(song, _, since)| song != uri && since.elapsed() < LONGEST);
         if cx.reduce_motion() {
@@ -214,6 +218,10 @@ impl Library {
             cx.background_executor().timer(LONGEST).await;
             let _ = this.update(cx, |_, cx| cx.notify());
         });
+    }
+
+    pub(super) fn stop_effect(&mut self, uri: &str) {
+        self.effects.retain(|(other, ..)| other != uri);
     }
 
     /// Likes a song or takes that back. It shows at once, and is undone if Spotify refuses.
@@ -273,7 +281,7 @@ impl Library {
                     log::error!("Could not save a like: {error}");
                     this.saving.remove(&song);
                     this.likes.undo(&song);
-                    this.effects.retain(|(uri, ..)| *uri != song);
+                    this.stop_effect(&song);
                     this.refuse(song, cx);
                     this.show_likes(cx);
                 }
@@ -321,6 +329,7 @@ impl Library {
             shelf.begin();
         }
         self.likes.begin_loading();
+        self.follows.begin_loading();
         cx.notify();
 
         let playlists = source.clone().playlists();
@@ -371,10 +380,7 @@ impl Library {
             }),
             cx.spawn(async move |this, cx| {
                 let loaded = artists.await;
-                let _ = this.update(cx, |this, cx| {
-                    this.artists.settle(loaded);
-                    cx.notify();
-                });
+                let _ = this.update(cx, |this, cx| this.show_loaded_artists(loaded, cx));
             }),
         ];
     }

@@ -1,8 +1,8 @@
 //! What an artist's page shows: their popular songs, albums and singles, one below the other.
 
 use gpui_kit::{
-    AnyElement, Context, ListAlignment, ListState, Pixels, Task, Window,
-    component::{h_flex, v_flex},
+    AnyElement, Context, Div, ListAlignment, ListState, Pixels, Task, Window,
+    component::{Disableable, h_flex, v_flex},
     div, list,
     prelude::*,
     px,
@@ -14,10 +14,11 @@ use crate::{
         Open,
         card::{CARD_PADDING, card, card_height, card_skeleton, columns},
         library_page::{message, try_again},
+        like_button::{follow_label, heart, with_effect},
         menus::CollectionMenu,
     },
     spotify::{Collection, Kind, Releases},
-    ui::{folding_title, pulse, text_bone, track_width},
+    ui::{Glyph, folding_title, icon_button, pulse, text_bone, track_width},
 };
 
 /// How many songs there are to see before asking for more.
@@ -172,6 +173,27 @@ impl CollectionPage {
             None => unfolded.push(section),
         }
         cx.notify();
+    }
+
+    /// A heart like that of a song. It puts the artist in the library, or takes them out.
+    pub(super) fn render_follow(&self, cx: &Context<Self>) -> Option<Div> {
+        if self.collection.kind != Kind::Artist {
+            return None;
+        }
+        let library = self.library.read(cx);
+        let known = library.is_following(&self.collection.uri);
+        let effect = library.like_effect(&self.collection.uri);
+        let followed = known == Some(true);
+        let button = icon_button("follow", Glyph::Heart, follow_label(followed), cx)
+            .icon(heart(followed, effect))
+            .disabled(known.is_none())
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let artist = this.collection.clone();
+                this.library.update(cx, |library, cx| {
+                    library.set_following(&artist, !followed, cx);
+                });
+            }));
+        Some(with_effect(button, effect))
     }
 
     pub(super) fn render_artist(&mut self, cx: &mut Context<Self>) -> AnyElement {

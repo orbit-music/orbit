@@ -14,7 +14,7 @@ use crate::{
 const MOST_FAILURES: usize = 3;
 
 impl Library {
-    /// Sends every change to playlists and likes that is only here. What does not work stays.
+    /// Sends every change to playlists, likes and artists that is only here. What does not work stays.
     pub fn send_local(&mut self, cx: &mut Context<Self>) -> Task<()> {
         let source = self.source.clone();
         cx.spawn(async move |this, cx| {
@@ -72,6 +72,11 @@ impl Library {
 async fn send(source: spotify::Library, change: Change) -> Result<Option<Arc<str>>, Error> {
     match change {
         Change::Like { uri, liked } => source.set_liked(uri, liked).await?,
+        Change::Follow { artist, followed } => {
+            source
+                .set_following(artist.uri().to_owned(), followed)
+                .await?;
+        }
         Change::Make { name, songs, .. } => {
             return Ok(Some(source.create_playlist(name, songs).await?.uri));
         }

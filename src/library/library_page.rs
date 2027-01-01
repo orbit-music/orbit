@@ -69,7 +69,7 @@ impl Tab {
         match self {
             Tab::Playlists => "Playlists you make or save on Spotify show up here",
             Tab::Albums => "Albums you save on Spotify show up here",
-            Tab::Artists => "Artists you follow on Spotify show up here",
+            Tab::Artists => "Artists you follow show up here",
         }
     }
 }

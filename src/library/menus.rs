@@ -16,6 +16,7 @@ use gpui_kit::{
 
 use super::{
     Library, Open,
+    like_button::follow_label,
     notice::{say, say_with_undo},
     playlist_dialog::{self, Subject},
     playlist_picker,
@@ -299,6 +300,7 @@ impl CollectionMenu {
         match self.collection.kind {
             Kind::Playlist if self.collection.rights.details => self.edit_items(menu),
             Kind::Playlist => self.save_item(menu, cx),
+            Kind::Artist => self.follow_item(menu, cx),
             _ => menu,
         }
     }
@@ -333,6 +335,25 @@ impl CollectionMenu {
                 });
             });
         menu.separator().item(edit).item(delete)
+    }
+
+    fn follow_item(&self, menu: PopupMenu, cx: &App) -> PopupMenu {
+        let (library, artist) = (self.library.clone(), self.collection.clone());
+        let Some(followed) = library.read(cx).is_following(&artist.uri) else {
+            return menu;
+        };
+        let glyph = if followed {
+            Glyph::HeartFilled
+        } else {
+            Glyph::Heart
+        };
+        menu.separator().item(
+            item(follow_label(followed), glyph).on_click(move |_, _, cx| {
+                library.update(cx, |library, cx| {
+                    library.set_following(&artist, !followed, cx);
+                });
+            }),
+        )
     }
 
     fn save_item(&self, menu: PopupMenu, cx: &App) -> PopupMenu {

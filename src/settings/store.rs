@@ -49,7 +49,7 @@ pub struct Settings {
     pub reduce_motion: bool,
     /// The page you see when the app opens.
     pub start_page: StartPage,
-    /// Whether likes, playlists and your profile are changed on Spotify, or only here.
+    /// Whether likes, follows, playlists and your profile are changed on Spotify, or only here.
     pub save_to_spotify: bool,
     /// Where the audio comes from. Left out, that depends on your account.
     #[serde(skip_serializing_if = "Option::is_none")]
