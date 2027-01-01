@@ -209,6 +209,37 @@ fn every_picture_in_the_news_is_there() {
 }
 
 #[test]
+fn every_picture_is_there_in_every_theme() {
+    let page = page(false, true);
+    let pictures = page.split("images/").skip(1);
+    let pictures = pictures.map(|rest| rest.split(['"', ')', '?']).next().unwrap());
+    for picture in pictures {
+        for theme in [
+            "midnight", "graphite", "ember", "aurora", "dusk", "daylight",
+        ] {
+            let picture = picture.replace("midnight", theme);
+            let path = format!("{}/assets/images/{picture}", env!("CARGO_MANIFEST_DIR"));
+            assert!(std::path::Path::new(&path).exists(), "{picture}");
+        }
+    }
+}
+
+#[test]
+fn the_lyrics_start_with_the_song_of_the_first_theme() {
+    let page = page(false, true);
+    let (_, lyrics) = page.split_once("class=\"lyrics\"").unwrap();
+    let (lyrics, rest) = lyrics.split_once("</ol>").unwrap();
+    let (_, midnight) = rest.split_once("data-theme=\"Midnight\"").unwrap();
+    let value = |name: &str| {
+        let (_, value) = midnight.split_once(&format!("{name}=\"")).unwrap();
+        value.split('"').next().unwrap()
+    };
+    for name in ["data-title", "data-artist", "data-cover", "data-glow"] {
+        assert!(lyrics.contains(value(name)), "{name}");
+    }
+}
+
+#[test]
 fn the_tab_only_says_orbit() {
     assert!(page(false, true).contains("<title>Orbit</title>"));
 }

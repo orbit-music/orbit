@@ -488,10 +488,26 @@ function startThemes() {
   const buttons = [...document.querySelectorAll<HTMLButtonElement>("[data-theme]")];
   const pictures = document.querySelectorAll<HTMLImageElement>("#shot, .windows img");
   const source = (name: string) => `images/${name.toLowerCase()}.jpg`;
+  /** The windows are small, and each shows another part of the app. */
+  const sourceOf = (picture: HTMLImageElement, name: string) => {
+    const { view } = picture.dataset;
+    return view ? `images/${view}-${name.toLowerCase()}.jpg` : source(name);
+  };
 
-  const show = (name: string, image: string) => {
+  const lyrics = find(".lyrics");
+  /** Each theme has its own song in the part about the lyrics. */
+  const play = ({ title = "", artist = "", cover = "", glow = "" }: DOMStringMap) => {
+    lyrics.style.cssText = glow;
+    find<HTMLImageElement>(".lyrics .cover img").src = cover;
+    find(".lyrics .cover strong").textContent = title;
+    find(".lyrics .cover span").textContent = artist;
+  };
+
+  const show = (name: string) => {
     for (const button of buttons) {
-      button.setAttribute("aria-pressed", `${button.dataset.theme === name}`);
+      const chosen = button.dataset.theme === name;
+      button.setAttribute("aria-pressed", `${chosen}`);
+      if (chosen) play(button.dataset);
     }
     theme = themes[name];
     art = theme.art.map(rgb);
@@ -501,20 +517,23 @@ function startThemes() {
       style.setProperty(`--${part}`, theme[part]);
     }
     style.colorScheme = theme.light ? "light" : "dark";
-    for (const picture of pictures) picture.src = image;
+    for (const picture of pictures) picture.src = sourceOf(picture, name);
     redraws.forEach((redraw) => redraw());
   };
 
   let latest = "";
-  const choose = async (name: string) => {
-    latest = name;
+  const load = (address: string) => {
     const image = new Image();
-    image.src = source(name);
+    image.src = address;
+    return image.decode().catch(() => {});
+  };
+  const choose = async (name: string, cover: string) => {
+    latest = name;
     // Everything changes at once, but doesn't wait long for a slow connection.
     const slow = new Promise((done) => setTimeout(done, 300));
-    await Promise.race([image.decode().catch(() => {}), slow]);
+    await Promise.race([Promise.all([load(source(name)), load(cover)]), slow]);
     if (latest !== name) return;
-    const change = () => show(name, image.src);
+    const change = () => show(name);
     if (calm.matches || !document.startViewTransition) change();
     else document.startViewTransition(change);
   };
@@ -530,8 +549,12 @@ function startThemes() {
     };
     draw();
     addEventListener("resize", draw);
-    button.addEventListener("click", () => choose(name));
-    button.addEventListener("pointerenter", () => new Image().src = source(name));
+    const cover = button.dataset.cover ?? "";
+    button.addEventListener("click", () => choose(name, cover));
+    button.addEventListener("pointerenter", () => {
+      load(source(name));
+      load(cover);
+    });
   }
 }
 

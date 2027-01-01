@@ -8,4 +8,5 @@ pub mod page;
 pub mod script;
 pub mod serve;
 pub mod site;
+mod songs;
 pub mod theme;

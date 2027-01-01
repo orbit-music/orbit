@@ -7,6 +7,7 @@ use crate::{
     github::{Downloads, File, Person, Published},
     news::{self, News},
     site::{Data, picture_path},
+    songs::Song,
     theme,
 };
 
@@ -25,21 +26,18 @@ const DISCORD_LOGO: &str = "M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074
 const GITHUB_LOGO: &str = "M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12";
 /// Each line, and for how many seconds each of its words is sung. A line without words is a pause.
 ///
-/// Written for this page, as the lyrics of real songs belong to someone.
+/// They say what the lyrics do, as the words of the song on the cover belong to someone.
 const LYRICS: [(&str, &[f32]); 11] = [
-    (
-        "I built a house of glass",
-        &[0.25, 0.35, 0.15, 0.5, 0.2, 1.1],
-    ),
-    ("So the light could stay", &[0.3, 0.15, 0.6, 0.35, 1.2]),
-    ("You threw a song at me", &[0.25, 0.4, 0.15, 0.7, 0.2, 1.1]),
-    ("And it never broke away", &[0.2, 0.2, 0.5, 0.5, 1.3]),
+    ("This line lights up", &[0.3, 0.4, 0.6, 1.1]),
+    ("One word at a time", &[0.35, 0.5, 0.2, 0.15, 1.2]),
+    ("The next one waits", &[0.25, 0.5, 0.35, 1.2]),
+    ("Until it gets its turn", &[0.45, 0.2, 0.4, 0.25, 1.2]),
     ("", &[3.4]),
-    ("Hold on", &[0.6, 2.2]),
-    ("Every color's in the air", &[0.4, 0.55, 0.2, 0.15, 1.3]),
-    ("Every wall is letting go", &[0.4, 0.5, 0.2, 0.5, 1.5]),
-    ("Inside our glasshouse", &[0.7, 0.3, 1.6]),
-    ("Let everybody know", &[0.35, 1., 2.]),
+    ("Sing along", &[0.7, 2.]),
+    ("Colors from the cover", &[0.6, 0.35, 0.2, 1.3]),
+    ("Glow behind the words", &[0.6, 0.5, 0.2, 1.3]),
+    ("Turn it up", &[0.5, 0.3, 1.5]),
+    ("You know this one", &[0.35, 0.5, 0.4, 1.6]),
     ("", &[2.6]),
 ];
 const FONT: &str = "https://fonts.googleapis.com/css2?family=Outfit:wght@400..600&display=swap";
@@ -488,6 +486,7 @@ fn promises() -> Html {
 }
 
 fn memory() -> Html {
+    let orbits = ORBITS.len() as u32;
     html! {
         section.memory {
             div.text {
@@ -496,20 +495,21 @@ fn memory() -> Html {
             }
             // The script opens them one by one and fills the bar.
             div.windows aria-hidden="true" {
-                @for ix in 0..ORBITS {
+                @for (ix, view) in ORBITS.iter().enumerate() {
                     div style={ "--ix:" (ix) } {
                         (window(html! {
-                            img src="images/midnight.jpg" width="1280" height="820" alt="" loading="lazy";
+                            img data-view=(view) src={ "images/" (view) "-midnight.jpg" }
+                                width="1280" height="820" alt="" loading="lazy";
                         }))
                     }
                 }
             }
             div.meter data-orbit=(MEMORY.orbit) data-spotify=(MEMORY.spotify)
-                style={ "--part:" (ORBITS * MEMORY.orbit * 100 / MEMORY.spotify) "%" } {
+                style={ "--part:" (orbits * MEMORY.orbit * 100 / MEMORY.spotify) "%" } {
                 p {
-                    b.together { (ORBITS) " Orbits" }
+                    b.together { (orbits) " Orbits" }
                     " "
-                    span.sum { (ORBITS * MEMORY.orbit) " MB" }
+                    span.sum { (orbits * MEMORY.orbit) " MB" }
                 }
                 p { b { "Spotify" } " " (MEMORY.spotify) " MB" }
             }
@@ -518,8 +518,9 @@ fn memory() -> Html {
     }
 }
 
-/// As many as fit in the memory that Spotify uses. The title says it too.
-const ORBITS: u32 = 7;
+/// What each Orbit shows, as many as fit in the memory that Spotify uses. The title says how many.
+/// There is a picture of each in every theme.
+const ORBITS: [&str; 7] = ["flash", "search", "artists", "ella", "week", "lana", "home"];
 
 /// What it means for people, most of whom don't read code.
 fn open_source(data: &Data) -> Html {
@@ -545,6 +546,8 @@ fn open_source(data: &Data) -> Html {
 /// What people can do with Orbit, each with the part of the app where they do it. All of it has to
 /// be there, so check it when the app changes.
 fn features() -> Html {
+    // Not among the covers in the picture of the app.
+    let video_games = html! { i.art style="background:url(images/video-games.jpg) 0/cover" {} };
     html! {
         section.features {
             div.text {
@@ -553,22 +556,22 @@ fn features() -> Html {
             }
             ul {
                 (feature("Swipe a song", "One way adds it to your queue, and the other way likes it.", html! {
-                    div.swipe.queue { (list_end()) (song("Halfway Home", "The Tin Lanterns", SUMMER, html! {})) }
-                    div.swipe.like { (song("Two Moons", "The Tin Lanterns", MOONS, html! {})) (heart()) }
+                    div.swipe.queue { (list_end()) (song("In the End", "Linkin Park", cover(LINKIN_PARK), html! {})) }
+                    div.swipe.like { (song("Video Games", "Lana Del Rey", video_games, html! {})) (heart()) }
                 }))
                 (feature("Line up what's next", "See what plays next, and drag songs into the order you \
                     want.", html! {
-                    (song("Undertow", "Vera Quill", WAVES, html! { span { "2:58" } }))
-                    div.lifted { (song("Glasshouse", "Marlow Vane", STAR, html! { span { "3:33" } })) }
+                    (song("Choosin' Texas", "Ella Langley", cover(TEXAS), html! { span { "3:52" } }))
+                    div.lifted { (song("Starboy", "The Weeknd", cover(STARBOY), html! { span { "3:50" } })) }
                 }))
                 (feature("Make your own playlists", "Give them a name and a cover, and add songs from \
                     anywhere.", html! {
-                    div.covers { (cover(WAVES)) (cover(RAIN)) div.new { (plus()) } }
+                    div.covers { (cover(FLASH)) (cover(MIX)) div.new { (plus()) } }
                 }))
                 (feature("Search as you type", "Songs, artists, albums, and playlists, all in one \
                     place.", html! {
-                    div.field { (magnifier()) span { "glass" } }
-                    (song("Glasshouse", "Marlow Vane", STAR, html! { span { "3:33" } }))
+                    div.field { (magnifier()) span { "lana" } }
+                    (song("National Anthem", "Lana Del Rey", cover(ANTHEM), html! { span { "3:49" } }))
                 }))
                 (feature("Change your mind", "Undo a like with one click. You can even keep your changes \
                     off Spotify.", html! {
@@ -576,8 +579,8 @@ fn features() -> Html {
                 }))
                 (feature("Pick up where you left off", "Orbit remembers the song, the moment, and what \
                     was next.", html! {
-                    (song("Glasshouse", "Marlow Vane", STAR, play()))
-                    div.moment { i {} span { "1:05" } span { "3:33" } }
+                    (song("National Anthem", "Lana Del Rey", cover(ANTHEM), play()))
+                    div.moment { i {} span { "1:10" } span { "3:49" } }
                 }))
             }
         }
@@ -595,20 +598,21 @@ fn feature(title: &str, text: &str, part: Html) -> Html {
 }
 
 /// Where the covers begin in the picture of the app, from the left.
-const STAR: u32 = 425;
-const MOONS: u32 = 683;
-const WAVES: u32 = 941;
-const RAIN: u32 = 1458;
-const SUMMER: u32 = 1716;
+const FLASH: u32 = 425;
+const ANTHEM: u32 = 683;
+const TEXAS: u32 = 941;
+const STARBOY: u32 = 1199;
+const MIX: u32 = 1458;
+const LINKIN_PARK: u32 = 1716;
 
 fn cover(left: u32) -> Html {
     html! { i.art style={ "--left:" (left) } {} }
 }
 
-fn song(title: &str, artist: &str, art: u32, end: Html) -> Html {
+fn song(title: &str, artist: &str, art: Html, end: Html) -> Html {
     html! {
         div.song {
-            (cover(art))
+            (art)
             div { strong { (title) } (artist) }
             (end)
         }
@@ -616,17 +620,20 @@ fn song(title: &str, artist: &str, art: u32, end: Html) -> Html {
 }
 
 fn sing() -> Html {
+    let song = Song::of(theme::built_in::DEFAULT);
     html! {
         section.sing {
             div.text {
                 h2 { "Live Lyrics" }
                 p { "The words light up as they are sung, over colors from the cover." }
             }
-            div.lyrics role="img" aria-label="Lyrics in Orbit, lighting up word by word" {
+            // The script changes the song with the theme.
+            div.lyrics role="img" aria-label="Lyrics in Orbit, lighting up word by word"
+                style=(song.style()) {
                 div.cover {
-                    img src="images/glasshouse.png" width="560" height="560" alt="" loading="lazy";
-                    strong { "Glasshouse" }
-                    span { "Marlow Vane" }
+                    img src=(song.picture()) width="720" height="720" alt="" loading="lazy";
+                    strong { (song.title) }
+                    span { (song.artist) }
                 }
                 div.lines {
                     ol {
@@ -661,7 +668,10 @@ fn themes() -> Html {
                 div {
                     div.choices role="group" aria-label="Themes" {
                         @for name in names {
+                            @let song = Song::of(name);
                             button type="button" data-theme=(name)
+                                data-title=(song.title) data-artist=(song.artist)
+                                data-cover=(song.picture()) data-glow=(song.style())
                                 aria-pressed=(name == theme::built_in::DEFAULT) {
                                 canvas aria-hidden="true" {}
                                 (name)
