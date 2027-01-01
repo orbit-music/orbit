@@ -5,6 +5,7 @@ mod about;
 mod controls;
 mod equalizer;
 mod group;
+mod picture_dialog;
 mod popup;
 mod profile;
 mod save_log;

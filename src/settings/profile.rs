@@ -1,7 +1,7 @@
 //! The part of the popup about the account: who the person is on Spotify, and signing out.
 
 use gpui_kit::{
-    AnyElement, App, Context, Entity, Focusable, Hsla, Pixels, SharedString, Window,
+    AnyElement, App, Context, Entity, FocusHandle, Focusable, Hsla, Pixels, SharedString, Window,
     component::{
         ActiveTheme, Disableable, WindowExt,
         button::{Button, ButtonVariants},
@@ -14,32 +14,34 @@ use gpui_kit::{
     px,
 };
 
-use super::group::{Group, row};
+use super::{
+    group::{Group, row},
+    picture_dialog,
+};
 use crate::{
     account::{Account, Status, User},
     local,
-    ui::{Cropper, PictureProblem, Warning, avatar, choose_picture, loading_ring},
+    spotify::Error,
+    ui::{Warning, avatar, choose_picture, loading_ring},
 };
 
 const PICTURE_SIZE: Pixels = px(88.);
 /// As in Spotify's own apps.
 const MAX_NAME_LENGTH: usize = 32;
+pub const NOT_SAVED: &str = "Couldn't save the change. Try again later.";
 
 pub struct Profile {
     account: Entity<Account>,
     /// The name on Spotify, which is in the field unless the person is changing it.
     saved_name: SharedString,
     name: Entity<InputState>,
-    /// What the picture is about to become. Nothing changes on Spotify until it is saved.
-    new_picture: Option<PictureChange>,
+    /// Whether the picture is about to go. Nothing changes on Spotify until it is saved.
+    removing_picture: bool,
     saving: bool,
     problem: Option<SharedString>,
-}
-
-#[derive(Clone)]
-enum PictureChange {
-    Replace(Entity<Cropper>),
-    Remove,
+    /// Gets it back from the popup for the picture. Otherwise a section on the left would, and look
+    /// as if it were chosen.
+    focus: FocusHandle,
 }
 
 impl Profile {
@@ -65,9 +67,10 @@ impl Profile {
             account,
             saved_name: "".into(),
             name,
-            new_picture: None,
+            removing_picture: false,
             saving: false,
             problem: None,
+            focus: cx.focus_handle(),
         };
         this.show_saved_name(window, cx);
         this
@@ -98,32 +101,32 @@ impl Profile {
         (name != self.saved_name.trim()).then(|| SharedString::from(name.to_owned()))
     }
 
-    fn set_new_picture(&mut self, change: Option<PictureChange>, cx: &mut Context<Self>) {
-        self.new_picture = change;
+    /// Undoes everything that was not saved.
+    fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reset_name(window, cx);
+        self.set_removing(false, cx);
+    }
+
+    fn set_removing(&mut self, removing: bool, cx: &mut Context<Self>) {
+        self.removing_picture = removing;
         self.problem = None;
         cx.notify();
     }
 
-    /// Goes one step back: from choosing a part of a picture, or from everything else changed.
-    fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(self.new_picture, Some(PictureChange::Replace(_))) {
-            self.reset_name(window, cx);
-        }
-        self.set_new_picture(None, cx);
-    }
-
-    fn choose_picture(&mut self, cx: &mut Context<Self>) {
+    fn choose_picture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = choose_picture(cx);
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let Some(picture) = chosen.await else {
                 return;
             };
-            let _ = this.update(cx, |this, cx| match picture {
+            let _ = this.update_in(cx, |this, window, cx| match picture {
                 Ok(picture) => {
-                    let cropper = cx.new(|cx| Cropper::round(picture, cx));
-                    this.set_new_picture(Some(PictureChange::Replace(cropper)), cx);
+                    this.set_removing(false, cx);
+                    this.focus.focus(window, cx);
+                    let account = this.account.clone();
+                    picture_dialog::open(picture, account, cx.weak_entity(), window, cx);
                 }
-                Err(problem) => this.fail(PictureProblem::message(&problem), cx),
+                Err(problem) => this.fail(problem.message(), cx),
             });
         })
         .detach();
@@ -132,17 +135,14 @@ impl Profile {
     /// Saves everything that was changed. Finishes even if the popup is closed meanwhile.
     pub fn save(&mut self, cx: &mut Context<Self>) {
         let name = self.new_name(cx);
-        if self.saving || (name.is_none() && self.new_picture.is_none()) {
+        let removing = self.removing_picture;
+        if self.saving || (name.is_none() && !removing) {
             return;
         }
         if name.as_ref().is_some_and(|name| name.is_empty()) {
             self.fail("Enter a name.", cx);
             return;
         }
-        let picture = self.new_picture.as_ref().map(|change| match change {
-            PictureChange::Replace(cropper) => Some(cropper.read(cx).selection()),
-            PictureChange::Remove => None,
-        });
         self.saving = true;
         self.problem = None;
         cx.notify();
@@ -152,22 +152,13 @@ impl Profile {
             let saved = async {
                 if let Some(name) = name {
                     let saved = account.update(cx, |account, cx| account.set_name(name, cx));
-                    saved.await.map_err(|error| error.to_string())?;
+                    saved.await?;
                 }
-                if let Some(selection) = picture {
-                    let picture = match selection {
-                        Some((picture, square)) => {
-                            let cut = cx
-                                .background_executor()
-                                .spawn(async move { picture.cut(square) });
-                            Some(cut.await.map_err(|problem| problem.message().to_owned())?)
-                        }
-                        None => None,
-                    };
-                    let saved = account.update(cx, |account, cx| account.set_picture(picture, cx));
-                    saved.await.map_err(|error| error.to_string())?;
+                if removing {
+                    let saved = account.update(cx, |account, cx| account.set_picture(None, cx));
+                    saved.await?;
                 }
-                Ok::<_, String>(())
+                Ok::<_, Error>(())
             }
             .await;
             if let Err(error) = &saved {
@@ -176,15 +167,15 @@ impl Profile {
             let _ = this.update(cx, |this, cx| {
                 this.saving = false;
                 match saved {
-                    Ok(()) => this.set_new_picture(None, cx),
-                    Err(_) => this.fail("Couldn't save the change. Try again later.", cx),
+                    Ok(()) => this.set_removing(false, cx),
+                    Err(_) => this.fail(NOT_SAVED, cx),
                 }
             });
         })
         .detach();
     }
 
-    fn fail(&mut self, problem: &'static str, cx: &mut Context<Self>) {
+    pub fn fail(&mut self, problem: &'static str, cx: &mut Context<Self>) {
         self.problem = Some(problem.into());
         cx.notify();
     }
@@ -199,19 +190,9 @@ impl Profile {
         div().text_sm().text_color(color).child(text)
     }
 
-    fn render_cropper(&self, cropper: &Entity<Cropper>, cx: &Context<Self>) -> AnyElement {
-        v_flex()
-            .items_center()
-            .gap_4()
-            .child(cropper.clone())
-            .child(self.note("Drag to move, scroll to zoom.", cx))
-            .child(h_flex().gap_2().children(self.save_or_cancel(cx)))
-            .into_any_element()
-    }
-
     fn render_profile(&self, user: &User, window: &Window, cx: &Context<Self>) -> AnyElement {
         let editing = self.name.read(cx).focus_handle(cx).is_focused(window);
-        let removing = matches!(self.new_picture, Some(PictureChange::Remove));
+        let removing = self.removing_picture;
         let picture = user.picture.as_ref().filter(|_| !removing);
         let changed = removing || self.new_name(cx).is_some();
         let note = if changed {
@@ -334,7 +315,7 @@ impl Profile {
             Button::new("choose-picture")
                 .secondary()
                 .label("Change picture")
-                .on_click(cx.listener(|this, _, _, cx| this.choose_picture(cx))),
+                .on_click(cx.listener(|this, _, window, cx| this.choose_picture(window, cx))),
         ];
         if user.picture.is_some() {
             buttons.push(
@@ -342,7 +323,7 @@ impl Profile {
                     .ghost()
                     .label("Remove")
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.set_new_picture(Some(PictureChange::Remove), cx);
+                        this.set_removing(true, cx);
                     })),
             );
         }
@@ -352,17 +333,15 @@ impl Profile {
 
 impl Render for Profile {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        match (self.account.read(cx).status(), &self.new_picture) {
-            (Status::SignedIn(_), Some(PictureChange::Replace(cropper))) => {
-                self.render_cropper(cropper, cx)
-            }
-            (Status::SignedIn(user), _) => self.render_profile(user, window, cx),
-            (Status::SigningIn { .. }, _) => self.render_signing_in(cx),
+        let contents = match self.account.read(cx).status() {
+            Status::SignedIn(user) => self.render_profile(user, window, cx),
+            Status::SigningIn { .. } => self.render_signing_in(cx),
             _ => div()
                 .text_sm()
                 .text_color(cx.theme().muted_foreground)
                 .child("Sign in with Spotify to change your profile.")
                 .into_any_element(),
-        }
+        };
+        div().track_focus(&self.focus).child(contents)
     }
 }

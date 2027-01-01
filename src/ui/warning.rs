@@ -10,6 +10,17 @@ const WIDTH: Pixels = px(380.);
 /// Farther than any window reaches.
 const EVERYWHERE: Pixels = px(8000.);
 
+/// Darkens a popup behind this one, which the app does not do itself.
+pub fn dim_behind() -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: black().opacity(0.5),
+        offset: point(px(0.), px(0.)),
+        blur_radius: px(0.),
+        spread_radius: EVERYWHERE,
+        inset: false,
+    }]
+}
+
 /// Asks before doing something that matters or cannot easily be undone.
 pub struct Warning {
     /// The question.
@@ -41,14 +52,7 @@ impl Warning {
                 .p_5()
                 .border_0()
                 .bg(cx.theme().list_hover)
-                // The app darkens itself, but not a popup behind this one.
-                .shadow(vec![BoxShadow {
-                    color: black().opacity(0.5),
-                    offset: point(px(0.), px(0.)),
-                    blur_radius: px(0.),
-                    spread_radius: EVERYWHERE,
-                    inset: false,
-                }])
+                .shadow(dim_behind())
                 .entrance(DialogEntrance::FadeSlide)
                 .confirm()
                 .cancel_text("Cancel")
