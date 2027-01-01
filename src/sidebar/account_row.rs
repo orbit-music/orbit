@@ -46,7 +46,7 @@ pub fn account_row(
         ),
         Status::SigningIn { .. } => ("Signing in…".into(), "Finish in browser".into()),
         Status::Unavailable => ("Not connected".into(), "Click to try again".into()),
-        Status::SignedIn(user) if user.premium => (user.handle(), "Spotify".into()),
+        Status::SignedIn(user) if user.premium => (user.handle(), "Spotify Premium".into()),
         Status::SignedIn(user) => (user.handle(), "Spotify Free".into()),
     };
 
