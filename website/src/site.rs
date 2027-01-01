@@ -8,7 +8,7 @@ use std::{
 };
 
 use crate::{
-    github::{Downloads, Person},
+    github::{Downloads, Person, Published},
     page,
     script::to_javascript,
 };
@@ -16,6 +16,7 @@ use crate::{
 /// What is not always the same.
 pub struct Data {
     pub downloads: Option<Downloads>,
+    pub versions: Vec<Published>,
     pub people: Vec<Person>,
     pub counts: Counts,
     /// Whether it is for everyone, or only for this computer.
@@ -46,6 +47,9 @@ pub fn write(out: &Path, data: &Data) -> Result<(), Box<dyn std::error::Error>> 
     let version = version(&files);
     files.push(("index.html", page::render(data).into_string()));
     files.push((page::PRIVACY, page::render_privacy(data).into_string()));
+    if let Some(news) = page::render_news(data) {
+        files.push((page::NEWS, news.into_string()));
+    }
     for (name, content) in &files {
         fs::write(out.join(name), stamp(content, &version))?;
     }

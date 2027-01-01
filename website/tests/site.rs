@@ -8,6 +8,7 @@ fn pages_only_use_the_style_and_scripts_they_came_with() {
     site::clear(&out).unwrap();
     let data = Data {
         downloads: None,
+        versions: Vec::new(),
         people: Vec::new(),
         counts: Counts::default(),
         published: true,

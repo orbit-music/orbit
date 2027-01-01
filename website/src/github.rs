@@ -93,6 +93,38 @@ pub fn people(contributors: Vec<Contributor>) -> Vec<Contributor> {
     contributors.into_iter().filter(is_person).collect()
 }
 
+/// A version that everyone can get.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Published {
+    pub version: String,
+    /// The day it came out, as "2026-12-31".
+    pub day: String,
+    /// Its page on GitHub.
+    pub address: String,
+}
+
+pub fn published() -> Result<Vec<Published>, Error> {
+    #[derive(Deserialize)]
+    struct Listed {
+        tag_name: String,
+        html_url: String,
+        draft: bool,
+        prerelease: bool,
+        /// Drafts have none.
+        published_at: Option<String>,
+    }
+    let all: Vec<Listed> = get("releases?per_page=100")?;
+    let published = |one: Listed| {
+        let time = one.published_at.filter(|_| !one.draft && !one.prerelease)?;
+        Some(Published {
+            version: one.tag_name.trim_start_matches('v').to_owned(),
+            day: time.split('T').next().unwrap_or_default().to_owned(),
+            address: one.html_url,
+        })
+    };
+    Ok(all.into_iter().filter_map(published).collect())
+}
+
 /// `None` before the first release.
 pub fn downloads() -> Result<Option<Downloads>, Error> {
     match get::<Release>("releases/latest") {

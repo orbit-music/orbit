@@ -1,7 +1,8 @@
 use orbit_website::{
     config::{DISCORD, MEMORY},
-    github::{Downloads, File, Person},
-    page::{PRIVACY, render, render_privacy},
+    github::{Downloads, File, Person, Published},
+    news,
+    page::{NEWS, PRIVACY, render, render_news, render_privacy},
     site::{Counts, Data},
 };
 
@@ -23,6 +24,7 @@ fn page_with(released: bool, published: bool, counts: Counts) -> String {
             linux: file("a.AppImage", 1),
             debian: file("a.deb", 38_000_000),
         }),
+        versions: Vec::new(),
         people: vec![Person {
             name: "<b>&".into(),
             url: "https://github.com/someone".into(),
@@ -115,6 +117,7 @@ fn the_privacy_policy_can_be_found_and_leads_back() {
     assert!(page(false, true).contains(&format!("href=\"{PRIVACY}\"")));
     let data = Data {
         downloads: None,
+        versions: Vec::new(),
         people: vec![],
         counts: Counts::default(),
         published: true,
@@ -144,6 +147,65 @@ fn a_new_version_is_only_news_once_it_is_out() {
     let released = page(true, true);
     assert!(released.contains("Orbit 0.2.0 is out") && released.contains("href=\"https://news\""));
     assert!(!page(false, true).contains("class=\"news\""));
+}
+
+fn with_versions(versions: &[&str]) -> Data {
+    let file = || File {
+        address: "https://file".into(),
+        size: 1,
+    };
+    let published = |version: &&str| Published {
+        version: version.to_string(),
+        day: "2026-12-31".into(),
+        address: format!("https://releases/{version}"),
+    };
+    Data {
+        downloads: versions.first().map(|version| Downloads {
+            version: version.to_string(),
+            news: "https://news".into(),
+            mac: file(),
+            windows: file(),
+            linux: file(),
+            debian: file(),
+        }),
+        versions: versions.iter().map(published).collect(),
+        people: vec![],
+        counts: Counts::default(),
+        published: true,
+    }
+}
+
+#[test]
+fn the_news_are_only_about_versions_that_are_out() {
+    assert!(render_news(&with_versions(&[])).is_none());
+    let page = render_news(&with_versions(&["0.2.0", "0.1.0"]))
+        .unwrap()
+        .into_string();
+    assert!(page.contains("<h1>Orbit 0.2.0</h1>") && page.contains("December 31, 2026"));
+    assert!(page.contains("https://releases/0.2.0") && !page.contains("Orbit Link"));
+    // Only the newest one is open.
+    assert_eq!(page.matches("<details>").count(), 1);
+    assert!(!page.contains("<script"));
+}
+
+#[test]
+fn whats_new_leads_to_the_news_if_there_are_some() {
+    let home = |versions: &[&str]| render(&with_versions(versions)).into_string();
+    assert!(home(&["0.2.0", "0.1.0"]).contains(&format!("class=\"news\" href=\"{NEWS}\"")));
+    let unwritten = home(&["99.0.0", "0.2.0"]);
+    assert!(unwritten.contains("class=\"news\" href=\"https://news\""));
+}
+
+#[test]
+fn every_picture_in_the_news_is_there() {
+    for feature in news::all().iter().flat_map(|news| &news.features) {
+        let picture = format!(
+            "{}/assets/images/{}",
+            env!("CARGO_MANIFEST_DIR"),
+            feature.picture
+        );
+        assert!(std::path::Path::new(&picture).exists(), "{picture}");
+    }
 }
 
 #[test]

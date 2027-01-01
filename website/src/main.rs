@@ -2,7 +2,8 @@ use std::{env, path::Path, process::ExitCode};
 
 use orbit_website::{
     config, discord,
-    github::{self, Downloads, File, Person},
+    github::{self, Downloads, File, Person, Published},
+    news::{self, News},
     serve::serve,
     site::{self, Counts, Data},
 };
@@ -16,13 +17,13 @@ fn main() -> ExitCode {
     let arguments: Vec<_> = env::args().skip(1).collect();
     let arguments: Vec<_> = arguments.iter().map(String::as_str).collect();
     let result = match arguments[..] {
-        [] => preview(None, Counts::default()),
+        [] => preview(None, Vec::new(), Counts::default()),
         ["--example-release"] => {
             let counts = Counts {
                 stars: 1234,
                 members: 567,
             };
-            preview(Some(example_downloads()), counts)
+            preview(Some(example_downloads()), example_versions(), counts)
         }
         ["build"] => build(),
         _ => Err(HELP.into()),
@@ -36,7 +37,11 @@ fn main() -> ExitCode {
     }
 }
 
-fn preview(downloads: Option<Downloads>, counts: Counts) -> Result<(), Box<dyn std::error::Error>> {
+fn preview(
+    downloads: Option<Downloads>,
+    versions: Vec<Published>,
+    counts: Counts,
+) -> Result<(), Box<dyn std::error::Error>> {
     let krixiup = Person {
         name: "krixiup".into(),
         url: "https://github.com/krixiup".into(),
@@ -44,6 +49,7 @@ fn preview(downloads: Option<Downloads>, counts: Counts) -> Result<(), Box<dyn s
     };
     let data = Data {
         downloads,
+        versions,
         people: vec![krixiup],
         counts,
         published: false,
@@ -55,6 +61,7 @@ fn preview(downloads: Option<Downloads>, counts: Counts) -> Result<(), Box<dyn s
 fn build() -> Result<(), Box<dyn std::error::Error>> {
     let data = Data {
         downloads: github::downloads()?,
+        versions: github::published()?,
         people: github::contributors()?,
         counts: counts(),
         published: true,
@@ -82,18 +89,33 @@ fn counts() -> Counts {
     }
 }
 
+/// All there is news about, as if it was out.
+fn example_versions() -> Vec<Published> {
+    let version = |news: News| Published {
+        address: format!(
+            "{}/releases/tag/v{}",
+            config::repository_url(),
+            news.version
+        ),
+        version: news.version,
+        day: "2026-12-31".into(),
+    };
+    news::all().into_iter().map(version).collect()
+}
+
 fn example_downloads() -> Downloads {
+    let version = news::all().swap_remove(0).version;
     let releases = format!("{}/releases", config::repository_url());
     let file = |ending: &str, megabytes: u64| File {
-        address: format!("{releases}/download/v0.1.0/Orbit-Music-0.1.0-{ending}"),
+        address: format!("{releases}/download/v{version}/Orbit-Music-{version}-{ending}"),
         size: megabytes * 1_000_000,
     };
     Downloads {
-        version: "0.1.0".into(),
-        news: format!("{releases}/tag/v0.1.0"),
+        news: format!("{releases}/tag/v{version}"),
         mac: file("mac-arm64.dmg", 24),
         windows: file("windows-x64-setup.exe", 21),
         linux: file("linux-x86_64.AppImage", 38),
         debian: file("linux-amd64.deb", 23),
+        version,
     }
 }

@@ -4,7 +4,8 @@ use maud::{DOCTYPE, Html, html};
 
 use crate::{
     config::{ADDRESS, DISCORD, MEMORY, repository_url},
-    github::{Downloads, File, Person},
+    github::{Downloads, File, Person, Published},
+    news::{self, News},
     site::{Data, picture_path},
     theme,
 };
@@ -17,6 +18,7 @@ const SUMMARY: [&str; 2] = [
     "Zero telemetry, and far lighter on memory than Spotify.",
 ];
 pub const PRIVACY: &str = "privacy.html";
+pub const NEWS: &str = "news.html";
 const NO_RELEASE: &str = "No releases yet. Orbit is still in development.";
 const LOGO: &str = include_str!("../../assets/icons/logo.svg");
 const DISCORD_LOGO: &str = "M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.865-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.058a.082.082 0 0 0 .031.056 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028c.462-.63.874-1.295 1.226-1.994a.076.076 0 0 0-.041-.106 13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128c.126-.094.252-.192.372-.291a.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.009c.12.099.246.198.373.292a.077.077 0 0 1-.006.128 12.299 12.299 0 0 1-1.873.891.077.077 0 0 0-.041.107c.36.698.772 1.363 1.225 1.993a.076.076 0 0 0 .084.029 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.055c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.029zM8.02 15.331c-1.183 0-2.157-1.086-2.157-2.419s.955-2.419 2.157-2.419c1.21 0 2.176 1.095 2.157 2.419 0 1.333-.956 2.419-2.157 2.419zm7.975 0c-1.183 0-2.157-1.086-2.157-2.419s.955-2.419 2.157-2.419c1.21 0 2.176 1.095 2.157 2.419 0 1.333-.946 2.419-2.157 2.419z";
@@ -52,7 +54,7 @@ pub fn render(data: &Data) -> Html {
                 a.skip href="#main" { "Skip to the page" }
                 (header(data, "#main"))
                 main #main {
-                    (hero(downloads))
+                    (hero(data))
                     (promises())
                     (memory())
                     (open_source(data))
@@ -86,6 +88,118 @@ pub fn render_privacy(data: &Data) -> Html {
             }
         }
     }
+}
+
+/// What is new in the newest version, and in those before. `None` before the first release.
+pub fn render_news(data: &Data) -> Option<Html> {
+    let mut versions = news::released(&data.versions).into_iter();
+    let (newest, published) = versions.next()?;
+    let title = format!("What's new in Orbit {}", newest.version);
+    let description = match &newest.features[..] {
+        [] => "Everything that is new in Orbit, version by version.".to_owned(),
+        features => {
+            let titles: Vec<_> = features.iter().map(|one| one.title.as_str()).collect();
+            format!("{}, and more.", titles.join(", "))
+        }
+    };
+    Some(html! {
+        (DOCTYPE)
+        html lang="en" {
+            (head(&title, &description, NEWS, false))
+            body {
+                a.skip href="#main" { "Skip to the page" }
+                (header(data, "./"))
+                main #main.whats-new {
+                    div.version {
+                        picture {
+                            source media="(max-width: 600px)" srcset="images/comet-small.png"
+                                width="750" height="380";
+                            img src="images/comet-wide.png" width="2000" height="560" alt="";
+                        }
+                        h1 { "Orbit " (newest.version) }
+                        (day(published))
+                    }
+                    (changes(&newest))
+                    div.get-it {
+                        a.download href="./#download" { (arrow()) span { "Download" } }
+                        a href=(published.address) { "View on GitHub" }
+                    }
+                    @if versions.len() > 0 {
+                        div.earlier {
+                            h2 { "Earlier versions" }
+                            @for (news, published) in versions {
+                                details {
+                                    summary { span { (news.version) " " (day(published)) } }
+                                    (changes(&news))
+                                }
+                            }
+                        }
+                    }
+                }
+                (footer(data))
+            }
+        }
+    })
+}
+
+fn changes(news: &News) -> Html {
+    let new = if news.features.is_empty() {
+        "New"
+    } else {
+        "Also new"
+    };
+    let only_better = news.features.is_empty() && news.new.is_empty();
+    let better = if only_better { "Fixes" } else { "Better" };
+    html! {
+        @for feature in &news.features {
+            div.feature {
+                h2 { (feature.title) }
+                p { (feature.text) }
+                img src={ "images/" (feature.picture) } width=(feature.size[0]) height=(feature.size[1]) alt=(feature.shows) loading="lazy";
+            }
+        }
+        @if !news.new.is_empty() || !news.better.is_empty() {
+            div.changes {
+                @if !news.new.is_empty() {
+                    div {
+                        h3 { (new) }
+                        ul { @for change in &news.new { li { strong { (change.title) } (change.text) } } }
+                    }
+                }
+                @if !news.better.is_empty() {
+                    div {
+                        h3 { (better) }
+                        ul { @for change in &news.better { li { (change) } } }
+                    }
+                }
+            }
+        }
+        @if let Some(note) = &news.note { p.remark { (note) } }
+    }
+}
+
+/// Such as "December 31, 2026".
+fn day(published: &Published) -> Html {
+    const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    let parts: Vec<usize> = published.day.split('-').flat_map(str::parse).collect();
+    let written = match parts[..] {
+        [year, month @ 1..=12, day] => format!("{} {day}, {year}", MONTHS[month - 1]),
+        _ => published.day.clone(),
+    };
+    html! { time datetime=(published.day) { (written) } }
 }
 
 fn privacy() -> Html {
@@ -213,13 +327,22 @@ fn elsewhere(data: &Data, counted: bool) -> Html {
     }
 }
 
-fn hero(downloads: Option<&Downloads>) -> Html {
+fn hero(data: &Data) -> Html {
+    let downloads = data.downloads.as_ref();
+    // On GitHub if nothing was written about this version.
+    let news = |files: &Downloads| {
+        let newest = news::released(&data.versions).into_iter().next();
+        match newest {
+            Some((news, _)) if news.version == files.version => NEWS.to_owned(),
+            _ => files.news.clone(),
+        }
+    };
     html! {
         section.hero {
             canvas.comet.behind aria-hidden="true" {}
             div.words {
                 @if let Some(files) = downloads {
-                    a.news href=(files.news) {
+                    a.news href=(news(files)) {
                         "Orbit " (files.version) " is out"
                         span { "See what's new" }
                     }

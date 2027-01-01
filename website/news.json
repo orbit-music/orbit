@@ -1,0 +1,90 @@
+[
+  {
+    "version": "0.3.0",
+    "features": [
+      {
+        "title": "Orbit Link",
+        "text": "Play on several speakers at once. Orbit matches the timing for you, and each speaker can play left, right, or both.",
+        "picture": "link.png",
+        "size": [2000, 1040],
+        "shows": "The Orbit Link panel with three speakers"
+      },
+      {
+        "title": "Songs start faster",
+        "text": "Songs from YouTube start in about 2 seconds instead of 8 to 10.",
+        "picture": "speed.png",
+        "size": [2000, 960],
+        "shows": "2 seconds now, 8 to 10 seconds before"
+      },
+      {
+        "title": "Follow artists",
+        "text": "Press the heart on an artist's page to add them to your library.",
+        "picture": "follow.png",
+        "size": [2000, 880],
+        "shows": "An artist's page with a red heart"
+      }
+    ],
+    "new": [
+      {
+        "title": "Speakers",
+        "text": "Pick where the music plays, right from the player bar"
+      },
+      {
+        "title": "Updates",
+        "text": "Press Check for updates in Settings, and Orbit installs the new version itself"
+      }
+    ],
+    "better": [
+      "The volume slider changes evenly, from quiet to loud",
+      "More songs play, even the ones YouTube only has as a video",
+      "The music keeps playing when Spotify drops the connection",
+      "Cropping your profile picture has its own popup",
+      "The old section in the sidebar goes grey right away"
+    ],
+    "note": "On 0.2.0 or older? Download this version yourself one last time. After that, Orbit can do it for you."
+  },
+  {
+    "version": "0.2.0",
+    "new": [
+      {
+        "title": "My Week",
+        "text": "See how long you listened, your top artists, and your top songs"
+      },
+      {
+        "title": "History",
+        "text": "Find the songs you played before"
+      },
+      {
+        "title": "Equalizer",
+        "text": "Pick a preset or drag the points yourself"
+      },
+      {
+        "title": "Crossfade",
+        "text": "Fade the end of a song into the next one"
+      },
+      {
+        "title": "Playlist search and sort",
+        "text": "Works in Liked Songs too"
+      },
+      {
+        "title": "Recent searches",
+        "text": "Click the search bar to see them"
+      },
+      {
+        "title": "Media keys",
+        "text": "Control Orbit from your keyboard"
+      }
+    ],
+    "better": [
+      "On Mac, the music keeps playing when you close the window",
+      "The Save button is always in view when you crop your profile picture",
+      "Cmd+M minimizes the window again",
+      "You can save your log in Settings > General and send it with a bug report"
+    ],
+    "note": "The equalizer and crossfade are off by default. Turn them on in Settings > Playback."
+  },
+  {
+    "version": "0.1.0",
+    "note": "The first version of Orbit."
+  }
+]
