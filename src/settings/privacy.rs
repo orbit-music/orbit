@@ -57,9 +57,9 @@ pub(super) fn past(cx: &App) -> Group {
                 count => format!("{count} plays, for History and My Week"),
             },
             clear("clear-plays", "Clear the listening history", plays, {
-                move |_, _, cx| {
+                move |_, window, cx| {
                     if let Some(history) = &history {
-                        history.update(cx, History::clear);
+                        History::ask_to_clear(history, window, cx);
                     }
                 }
             }),
@@ -73,9 +73,9 @@ pub(super) fn past(cx: &App) -> Group {
                 count => format!("{count} searches, shown below the search bar"),
             },
             clear("clear-searches", "Clear the recent searches", searches, {
-                move |_, _, cx| {
+                move |_, window, cx| {
                     if let Some(search) = &search {
-                        search.update(cx, SearchPage::clear_recent);
+                        SearchPage::ask_to_clear_recent(search, window, cx);
                     }
                 }
             }),

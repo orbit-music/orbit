@@ -274,8 +274,20 @@ impl Popup {
             .danger()
             .label("Clear")
             .disabled(count.unwrap_or_default() == 0)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.look_at_songs(youtube::clear_saved, cx);
+            .on_click(cx.listener(|_, _, window, cx| {
+                let this = cx.weak_entity();
+                Warning {
+                    title: "Clear your saved songs?".into(),
+                    detail: "You can still play them, but they take a moment longer to start."
+                        .into(),
+                    action: "Clear",
+                    harmful: true,
+                }
+                .open(window, cx, move |_, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        this.look_at_songs(youtube::clear_saved, cx);
+                    });
+                });
             }));
         v_flex()
             .gap_3()

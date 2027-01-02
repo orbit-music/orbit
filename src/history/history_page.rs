@@ -216,8 +216,8 @@ impl Render for HistoryPage {
                                 .ghost()
                                 .small()
                                 .label("Clear")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.history.update(cx, History::clear);
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    History::ask_to_clear(&this.history, window, cx);
                                 })),
                         )
                     }),

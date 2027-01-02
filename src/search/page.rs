@@ -26,7 +26,7 @@ use crate::{
     },
     player::{Playback, observe_song},
     spotify::{Collection, Found},
-    ui::{Glyph, heading, icon_button, loading_ring, section_title, track_width},
+    ui::{Glyph, Warning, heading, icon_button, loading_ring, section_title, track_width},
 };
 
 /// How long to wait for more typing before asking Spotify.
@@ -228,7 +228,19 @@ impl SearchPage {
         self.recent.searches().len()
     }
 
-    pub fn clear_recent(&mut self, cx: &mut Context<Self>) {
+    /// Asks before forgetting the recent searches.
+    pub fn ask_to_clear_recent(this: &Entity<Self>, window: &mut Window, cx: &mut App) {
+        let this = this.clone();
+        Warning {
+            title: "Clear your recent searches?".into(),
+            detail: "They no longer show up below the search bar.".into(),
+            action: "Clear",
+            harmful: true,
+        }
+        .open(window, cx, move |_, cx| this.update(cx, Self::clear_recent));
+    }
+
+    fn clear_recent(&mut self, cx: &mut Context<Self>) {
         let cleared = self.recent.clear();
         cx.notify();
         let this = cx.weak_entity();

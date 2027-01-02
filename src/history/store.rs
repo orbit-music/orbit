@@ -4,7 +4,7 @@ use std::{
 };
 
 use chrono::Utc;
-use gpui_kit::{Context, Entity, Task, prelude::*};
+use gpui_kit::{App, Context, Entity, Task, Window, prelude::*};
 
 use super::{
     listening::Listening,
@@ -14,6 +14,7 @@ use crate::{
     library::{Library, say_with_undo},
     player::Playback,
     spotify::Song,
+    ui::Warning,
 };
 
 /// Playback changes several times a second while music plays. After a longer break, the computer
@@ -136,8 +137,20 @@ impl History {
         });
     }
 
-    /// Forgets everything this person played, with a way to take that back.
-    pub fn clear(&mut self, cx: &mut Context<Self>) {
+    /// Asks before forgetting everything this person played.
+    pub fn ask_to_clear(this: &Entity<Self>, window: &mut Window, cx: &mut App) {
+        let this = this.clone();
+        Warning {
+            title: "Clear your listening history?".into(),
+            detail: "History and My Week start over. Your songs and playlists stay.".into(),
+            action: "Clear",
+            harmful: true,
+        }
+        .open(window, cx, move |_, cx| this.update(cx, Self::clear));
+    }
+
+    /// Offers a way to take that back.
+    fn clear(&mut self, cx: &mut Context<Self>) {
         let Some(username) = self.username.clone() else {
             return;
         };

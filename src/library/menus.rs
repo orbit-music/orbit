@@ -476,8 +476,26 @@ pub fn unqueue(ix: usize, library: &Entity<Library>, playback: &Entity<Playback>
     offer_to_requeue("Removed from the queue", song, ix, library, playback, cx);
 }
 
-/// Takes every song out of the queue.
-pub fn clear_queue(library: &Entity<Library>, playback: &Entity<Playback>, cx: &mut App) {
+/// Takes every song out of the queue, but asks first.
+pub fn ask_to_clear_queue(
+    library: &Entity<Library>,
+    playback: &Entity<Playback>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let (library, playback) = (library.clone(), playback.clone());
+    Warning {
+        title: "Clear the queue?".into(),
+        detail: "The songs you added are taken out. The current song keeps playing.".into(),
+        action: "Clear",
+        harmful: true,
+    }
+    .open(window, cx, move |_, cx| {
+        clear_queue(&library, &playback, cx)
+    });
+}
+
+fn clear_queue(library: &Entity<Library>, playback: &Entity<Playback>, cx: &mut App) {
     let songs = playback.update(cx, |playback, cx| {
         cx.notify();
         playback.clear_queue()

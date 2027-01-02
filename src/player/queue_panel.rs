@@ -21,8 +21,8 @@ use gpui_kit::{
 use super::{Playback, ToggleQueue};
 use crate::{
     library::{
-        Library, Place, SONG_ROW, SongMenu, clear_queue, head_start, names_skeleton, song_cover,
-        song_names, song_row, unqueue,
+        Library, Place, SONG_ROW, SongMenu, ask_to_clear_queue, head_start, names_skeleton,
+        song_cover, song_names, song_row, unqueue,
     },
     spotify::{Song, Spot, UpNext},
     ui::{Glyph, icon_button},
@@ -234,8 +234,8 @@ impl QueuePanel {
                         .small()
                         .label("Clear")
                         .mb(px(4.))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            clear_queue(&this.library, &this.playback, cx);
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            ask_to_clear_queue(&this.library, &this.playback, window, cx);
                         })),
                 )
             })

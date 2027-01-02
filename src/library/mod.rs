@@ -35,7 +35,9 @@ pub use edits::Deleted;
 pub use library_page::{LibraryPage, OUT_OF_REACH, Open, Tab, message, sign_in_first, try_again};
 pub use like_button::{heart, like_label, song_like, with_effect};
 pub use links::{artist_links, credit_link};
-pub use menus::{Batch, CollectionMenu, Place, SongMenu, clear_queue, playlist_items, unqueue};
+pub use menus::{
+    Batch, CollectionMenu, Place, SongMenu, ask_to_clear_queue, playlist_items, unqueue,
+};
 pub use more_button::{row_end, song_length};
 pub use notice::{Notice, say, say_tip, say_with_undo};
 pub use song_row::{
