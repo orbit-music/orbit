@@ -39,7 +39,7 @@ use crate::{
     local::{self, Local},
     player::SetupPanel,
     spotify::{CAN_PICK_OUTPUT, MusicSource, Obstacle, SoundQuality},
-    ui::{Brand, Glyph, Warning, loading_ring},
+    ui::{Brand, Dropdown, Glyph, Warning, loading_ring},
     youtube::{self, SavedSongs},
 };
 
@@ -361,11 +361,11 @@ impl Popup {
             (None, MusicSource::Spotify) => t!("Songs play straight from Spotify"),
             (None, MusicSource::YouTube) => t!("Finds your Spotify songs on YouTube"),
         };
-        let picker = brand(source)
+        let button = brand(source)
             .button(cx)
-            .accessibility_label(t!("Play music from {source}", source = brand(source).label))
-            .dropdown_caret(true)
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            .accessibility_label(t!("Play music from {source}", source = brand(source).label));
+        let picker =
+            Dropdown::new(button).dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                 // The logos are on the left.
                 let menu = menu.check_side(Side::Right);
                 [MusicSource::YouTube, MusicSource::Spotify]
@@ -826,30 +826,29 @@ fn flag(language: Language) -> impl IntoElement {
 }
 
 fn language_picker(chosen: Language) -> impl IntoElement {
-    Button::new("language")
+    let button = Button::new("language")
         .secondary()
         .child(flag(chosen))
         .child(chosen.name())
-        .accessibility_label(format!("{}: {}", t!("App language"), chosen.name()))
-        .dropdown_caret(true)
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-            let menu = menu.check_side(Side::Right);
-            Language::ALL.into_iter().fold(menu, |menu, language| {
-                menu.item(
-                    PopupMenuItem::element(move |_, _| {
-                        h_flex()
-                            .gap_2()
-                            .child(flag(language))
-                            .child(language.name())
-                    })
-                    .accessibility_label(language.name())
-                    .checked(language == chosen)
-                    .on_click(move |_, _, cx| {
-                        change(cx, |settings| settings.language = language);
-                    }),
-                )
-            })
+        .accessibility_label(format!("{}: {}", t!("App language"), chosen.name()));
+    Dropdown::new(button).dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+        let menu = menu.check_side(Side::Right);
+        Language::ALL.into_iter().fold(menu, |menu, language| {
+            menu.item(
+                PopupMenuItem::element(move |_, _| {
+                    h_flex()
+                        .gap_2()
+                        .child(flag(language))
+                        .child(language.name())
+                })
+                .accessibility_label(language.name())
+                .checked(language == chosen)
+                .on_click(move |_, _, cx| {
+                    change(cx, |settings| settings.language = language);
+                }),
+            )
         })
+    })
 }
 
 fn toggle(

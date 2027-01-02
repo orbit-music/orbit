@@ -1,7 +1,8 @@
 //! The part of the popup about the look of the app: the theme, its colors and the font.
 
 use gpui_kit::{
-    Anchor, App, Context, Div, Entity, Hsla, SharedString, Subscription, Window,
+    Anchor, App, Context, Div, Entity, FocusHandle, Focusable, Hsla, SharedString, Subscription,
+    Window,
     component::{
         ActiveTheme, Sizable,
         button::{Button, ButtonVariants},
@@ -28,7 +29,7 @@ use crate::{
         Appearance, Color, Palette, Part,
         fonts::{self, SYSTEM},
     },
-    ui::Warning,
+    ui::{Warning, chevron},
 };
 
 const MAX_NAME_LENGTH: usize = 40;
@@ -97,6 +98,8 @@ type FontList = SelectState<SearchableVec<FontName>>;
 
 pub struct ThemeEditor {
     font: Entity<FontList>,
+    /// Has the focus while the list of fonts is closed.
+    closed_font: FocusHandle,
     /// How many fonts are in the list.
     listed: usize,
     /// The name of the theme, to change it.
@@ -128,6 +131,8 @@ impl ThemeEditor {
             },
         )
         .detach();
+        // Turns its chevron.
+        cx.observe(&font, |_, _, cx| cx.notify()).detach();
         let name = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(t!("Name"))
@@ -145,6 +150,7 @@ impl ThemeEditor {
         // The popup may close while the person is still in the field.
         cx.on_release(|this, cx| this.rename(cx)).detach();
         Self {
+            closed_font: font.focus_handle(cx),
             font,
             listed: 0,
             name,
@@ -224,7 +230,10 @@ impl ThemeEditor {
         } else {
             t!("“{font}” isn't on this computer", font)
         };
+        // The list does not say that it is open, but what it focuses then is another part of it.
+        let is_open = self.font.focus_handle(cx) != self.closed_font;
         let list = Select::new(&self.font)
+            .icon(chevron(is_open))
             .w(px(200.))
             .accessibility_label(t!("Font"))
             .placeholder(t!("Choose a font"))

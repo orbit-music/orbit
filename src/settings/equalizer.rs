@@ -27,6 +27,7 @@ use super::{
 use crate::{
     language::translate,
     spotify::{BANDS, FREQUENCIES, Levels, MOST},
+    ui::Dropdown,
 };
 
 const HEIGHT: Pixels = px(140.);
@@ -291,23 +292,22 @@ impl Render for EqualizerPanel {
 fn preset_picker(levels: Levels) -> impl IntoElement {
     let chosen = PRESETS.iter().find(|(_, preset)| *preset == levels);
     let name = translate(chosen.map_or(text!("Custom"), |(name, _)| *name));
-    Button::new("equalizer-preset")
+    let button = Button::new("equalizer-preset")
         .secondary()
         .label(name)
-        .accessibility_label(t!("Equalizer preset: {name}", name))
-        .dropdown_caret(true)
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-            let menu = menu.check_side(Side::Right);
-            PRESETS.into_iter().fold(menu, |menu, (name, preset)| {
-                menu.item(
-                    PopupMenuItem::new(translate(name))
-                        .checked(preset == levels)
-                        .on_click(move |_, _, cx| {
-                            change(cx, |settings| settings.equalizer_levels = preset);
-                        }),
-                )
-            })
+        .accessibility_label(t!("Equalizer preset: {name}", name));
+    Dropdown::new(button).dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+        let menu = menu.check_side(Side::Right);
+        PRESETS.into_iter().fold(menu, |menu, (name, preset)| {
+            menu.item(
+                PopupMenuItem::new(translate(name))
+                    .checked(preset == levels)
+                    .on_click(move |_, _, cx| {
+                        change(cx, |settings| settings.equalizer_levels = preset);
+                    }),
+            )
         })
+    })
 }
 
 fn frequency(hertz: u32) -> SharedString {

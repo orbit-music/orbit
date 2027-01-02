@@ -27,6 +27,7 @@ use crate::{
     player::{NextTrack, PreviousTrack, ToggleMute, TogglePlay, ToggleQueue},
     search::OpenSearch,
     sidebar::ToggleSidebar,
+    ui::Dropdown,
 };
 
 pub fn controls(window: &Window, cx: &App) -> impl IntoElement {
@@ -63,21 +64,20 @@ fn swipe(
     chosen: SwipeAction,
     set: fn(&mut Settings, SwipeAction),
 ) -> impl IntoElement {
-    Button::new(label)
+    let button = Button::new(label)
         .secondary()
         .label(chosen.label())
-        .accessibility_label(format!("{label}: {}", chosen.label()))
-        .dropdown_caret(true)
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-            let menu = menu.check_side(Side::Right);
-            SwipeAction::ALL.into_iter().fold(menu, |menu, action| {
-                menu.item(
-                    PopupMenuItem::new(action.label())
-                        .checked(action == chosen)
-                        .on_click(move |_, _, cx| change(cx, |settings| set(settings, action))),
-                )
-            })
+        .accessibility_label(format!("{label}: {}", chosen.label()));
+    Dropdown::new(button).dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+        let menu = menu.check_side(Side::Right);
+        SwipeAction::ALL.into_iter().fold(menu, |menu, action| {
+            menu.item(
+                PopupMenuItem::new(action.label())
+                    .checked(action == chosen)
+                    .on_click(move |_, _, cx| change(cx, |settings| set(settings, action))),
+            )
         })
+    })
 }
 
 fn shortcuts(window: &Window, cx: &App) -> impl IntoElement {
