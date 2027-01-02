@@ -16,6 +16,7 @@ use super::{
 };
 use crate::{
     local::{self, Local, Version},
+    settings,
     spotify::{self, Collection, Error, Found, Kind, Lyrics, Releases, Song},
 };
 
@@ -32,6 +33,8 @@ pub struct Library {
     connecting: bool,
     /// Spotify cannot be reached, although someone signed in.
     out_of_reach: bool,
+    /// Whether what is above includes the library on Spotify.
+    synced: bool,
     /// Begins with the liked songs.
     pub(super) playlists: Shelf,
     /// The songs of playlists that were changed here, by URI, until they are loaded again.
@@ -100,6 +103,7 @@ impl Library {
             source: None,
             connecting: false,
             out_of_reach: false,
+            synced: true,
             playlists: Shelf::Loading,
             changed: HashMap::new(),
             made_covers: HashSet::new(),
@@ -243,7 +247,7 @@ impl Library {
 
     fn change_like(&mut self, uri: &str, liked: bool, cx: &mut Context<Self>) {
         self.refused = None;
-        if local::is_chosen(cx) {
+        if local::keeps_library(cx) {
             if self.is_liked(uri) != Some(!liked) {
                 return;
             }
@@ -320,6 +324,17 @@ impl Library {
         &self.artists
     }
 
+    /// Begins again with or without the library on Spotify, if the person decided that.
+    pub fn follow_settings(&mut self, cx: &mut Context<Self>) {
+        if self.source.is_none() || self.synced == settings::get(cx).sync_library {
+            return;
+        }
+        for shelf in [&mut self.playlists, &mut self.albums, &mut self.artists] {
+            *shelf = Shelf::Loading;
+        }
+        self.load(cx);
+    }
+
     /// Loads everything, again if need be.
     pub fn load(&mut self, cx: &mut Context<Self>) {
         let Some(source) = self.source.clone() else {
@@ -332,10 +347,13 @@ impl Library {
         self.follows.begin_loading();
         cx.notify();
 
-        let playlists = source.clone().playlists();
+        let synced = settings::get(cx).sync_library;
+        self.synced = synced;
         let artwork = source.clone();
-        let saved = source.clone().saved();
-        let artists = source.artists();
+        let spotify = synced.then_some(source);
+        let playlists = or_nothing(spotify.clone().map(spotify::Library::playlists));
+        let saved = or_nothing(spotify.clone().map(spotify::Library::saved));
+        let artists = or_nothing(spotify.map(spotify::Library::artists));
         self.tasks = [
             cx.spawn(async move |this, cx| {
                 let loaded = playlists.await;
@@ -368,7 +386,7 @@ impl Library {
             cx.spawn(async move |this, cx| {
                 let loaded = saved.await;
                 let _ = this.update(cx, |this, cx| {
-                    if let Ok(saved) = &loaded {
+                    if synced && let Ok(saved) = &loaded {
                         this.told(cx, |local| local.told_likes(&saved.songs));
                     }
                     this.albums.settle(loaded.map(|saved| {
@@ -380,7 +398,7 @@ impl Library {
             }),
             cx.spawn(async move |this, cx| {
                 let loaded = artists.await;
-                let _ = this.update(cx, |this, cx| this.show_loaded_artists(loaded, cx));
+                let _ = this.update(cx, |this, cx| this.show_loaded_artists(loaded, synced, cx));
             }),
         ];
     }
@@ -543,6 +561,16 @@ impl Library {
     pub fn search(&self, text: String, cx: &mut Context<Self>) -> Task<Result<Found, Error>> {
         let source = self.source.clone();
         cx.background_spawn(async move { source.ok_or_else(signed_out)?.search(text).await })
+    }
+}
+
+/// What Spotify answers, or nothing if it is not asked.
+async fn or_nothing<T: Default>(
+    asked: Option<impl Future<Output = Result<T, Error>>>,
+) -> Result<T, Error> {
+    match asked {
+        Some(asked) => asked.await,
+        None => Ok(T::default()),
     }
 }
 

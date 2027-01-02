@@ -79,7 +79,7 @@ impl Library {
             }
             Err(error) => refuse("Couldn't create the playlist", &error, cx),
         };
-        if local::is_chosen(cx) {
+        if local::keeps_library(cx) {
             let made = local::change(cx, |local| local.make(name, songs));
             settle(self, made, cx);
             cx.notify();
@@ -100,7 +100,7 @@ impl Library {
     ) {
         let (playlist, uri) = (playlist.clone(), playlist.uri.clone());
         let is_made = local::get(cx).is_made(&uri);
-        if is_made || local::is_chosen(cx) {
+        if is_made || local::keeps_library(cx) {
             let known = playlist.clone();
             self.change(
                 async move |source| {
@@ -248,7 +248,7 @@ impl Library {
         let only_here = local.is_made(&playlist.uri) || local.was_added(&playlist.uri, &song);
         let text = format!("Removed from “{}”", playlist.name);
         let (this, known, before_that) = (cx.entity(), playlist.clone(), songs.clone());
-        if only_here || local::is_chosen(cx) {
+        if only_here || local::keeps_library(cx) {
             let kept = local.keep_songs(&playlist.uri);
             let count = left.len();
             let remove = |local: &mut local::Local| {
@@ -394,12 +394,12 @@ impl Library {
 
     /// Whether changes to this playlist are not for Spotify.
     pub fn stays_here(&self, playlist: &Collection, cx: &App) -> bool {
-        local::is_chosen(cx) || local::get(cx).is_made(&playlist.uri)
+        local::keeps_library(cx) || local::get(cx).is_made(&playlist.uri)
     }
 
     /// Puts a playlist in the library.
     pub fn save_playlist(&mut self, playlist: &Collection, cx: &mut Context<Self>) {
-        if local::is_chosen(cx) {
+        if local::keeps_library(cx) {
             match local::change(cx, |local| local.save(playlist)) {
                 Ok(()) => {
                     self.put_back(playlist.clone(), 1);
@@ -450,7 +450,7 @@ impl Library {
 
     /// Removes a playlist without a message, unless that does not work.
     fn drop_playlist(&mut self, playlist: &Collection, cx: &mut Context<Self>) -> Option<Removed> {
-        let stays_here = local::is_chosen(cx) || local::get(cx).is_only_here(&playlist.uri);
+        let stays_here = local::keeps_library(cx) || local::get(cx).is_only_here(&playlist.uri);
         let copy = local::copy(&playlist.uri, cx);
         if stays_here && let Err(error) = local::change(cx, |local| local.take_out(&playlist.uri)) {
             refuse("Couldn't remove the playlist", &error, cx);

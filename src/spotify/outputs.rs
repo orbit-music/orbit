@@ -2,7 +2,7 @@
 
 use std::sync::{
     Mutex, MutexGuard, PoisonError,
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 use rodio::cpal::{
@@ -21,6 +21,17 @@ pub const CAN_PICK_OUTPUT: bool = !cfg!(target_os = "linux");
 static PICK: Mutex<Option<String>> = Mutex::new(None);
 /// Counts how often something else was picked.
 static PICKS: AtomicU64 = AtomicU64::new(0);
+
+/// Whether music pauses instead of following the computer to another device.
+static PAUSES: AtomicBool = AtomicBool::new(false);
+
+pub fn set_pause_on_change(pauses: bool) {
+    PAUSES.store(pauses, Ordering::Relaxed);
+}
+
+pub(super) fn pauses_on_change() -> bool {
+    PAUSES.load(Ordering::Relaxed)
+}
 
 /// Music that plays moves there at once. While it is not connected, the computer's own choice is
 /// used.

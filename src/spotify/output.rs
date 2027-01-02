@@ -506,7 +506,8 @@ impl Output {
     }
 
     /// Moves the music if it belongs to another device by now. Fails if this one was unplugged, so
-    /// that the music pauses instead of being heard by everyone.
+    /// that the music pauses instead of being heard by everyone, or if the person wants it to pause
+    /// at any change that they did not make here.
     fn look_after_device(&mut self) -> SinkResult<()> {
         let Some(device) = &mut self.device else {
             return Err(SinkError::NotConnected("the output is not open".into()));
@@ -552,6 +553,11 @@ impl Output {
                         && !outputs::outputs().contains(name)
                     {
                         return Err(gone());
+                    }
+                    if outputs::pauses_on_change() {
+                        return Err(SinkError::NotConnected(
+                            "the computer plays sound on another device now".into(),
+                        ));
                     }
                 }
             }

@@ -56,13 +56,14 @@ impl Library {
         self.follows.uris.contains(uri)
     }
 
-    /// Spotify answered which artists the person follows.
+    /// Spotify answered which artists the person follows, or was not asked.
     pub(super) fn show_loaded_artists(
         &mut self,
         loaded: Result<Vec<Collection>, Error>,
+        asked: bool,
         cx: &mut Context<Self>,
     ) {
-        if let Ok(artists) = &loaded {
+        if asked && let Ok(artists) = &loaded {
             self.told(cx, |local| local.told_follows(artists));
         }
         self.artists.settle(loaded.map(|artists| {
@@ -101,7 +102,7 @@ impl Library {
             let known = self.follows.artists.entry(uri.to_owned());
             known.or_insert_with(|| artist.clone());
         }
-        if local::is_chosen(cx) {
+        if local::keeps_library(cx) {
             if let Err(error) = local::change(cx, |local| local.follow(artist, followed)) {
                 return refuse("Couldn't save that", &error, cx);
             }

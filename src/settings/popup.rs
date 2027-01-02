@@ -37,7 +37,7 @@ use crate::{
     account::Account,
     local::{self, Local},
     player::SetupPanel,
-    spotify::{MusicSource, Obstacle, SoundQuality},
+    spotify::{CAN_PICK_OUTPUT, MusicSource, Obstacle, SoundQuality},
     ui::{Brand, Glyph, Warning, loading_ring},
     youtube::{self, SavedSongs},
 };
@@ -472,7 +472,11 @@ impl Popup {
         row(
             "Changes only in Orbit",
             "Not on your other devices yet",
-            h_flex().gap_2().child(forget).child(send),
+            h_flex()
+                .gap_2()
+                .child(forget)
+                // Otherwise they would go to Spotify and be gone from here.
+                .when(get(cx).sync_library, |this| this.child(send)),
             cx,
         )
     }
@@ -553,7 +557,20 @@ impl Popup {
             ),
             cx,
         ));
-        groups().child(music).child(transitions)
+        let output = Group::new("Speakers and headphones").child(row(
+            "Pause on device change",
+            "Pauses when your computer switches to another device",
+            toggle(
+                "Pause on device change",
+                settings.pause_on_device_change,
+                |settings, on| settings.pause_on_device_change = on,
+            ),
+            cx,
+        ));
+        groups()
+            .child(music)
+            .child(transitions)
+            .when(CAN_PICK_OUTPUT, |this| this.child(output))
     }
 
     fn render_audio(&self, cx: &Context<Self>) -> Div {
@@ -611,10 +628,14 @@ impl Popup {
         let changes = Group::new("Your changes")
             .child(row(
                 "Save to Spotify",
-                if settings.save_to_spotify {
-                    "Likes, follows, playlists, and profile are on all your devices"
-                } else {
-                    "New likes, follows, playlists, and profile changes stay in Orbit"
+                match (settings.save_to_spotify, settings.sync_library) {
+                    (true, true) => {
+                        "Likes, follows, playlists, and profile are on all your devices"
+                    }
+                    (true, false) => "Only your profile, as long as Sync library is off",
+                    (false, _) => {
+                        "New likes, follows, playlists, and profile changes stay in Orbit"
+                    }
                 },
                 toggle(
                     "Save to Spotify",
@@ -647,15 +668,27 @@ impl Popup {
                 cx,
             ))
             .child(row(
-                "Pick up where you left off",
-                "Opens with your last song, ready to play",
-                toggle(
-                    "Pick up where you left off",
+                "Start with",
+                "Your last song and queue, or nothing",
+                choice(
+                    [("Last queue", true), ("Empty", false)],
                     settings.pick_up_where_left_off,
                     |settings, on| settings.pick_up_where_left_off = on,
                 ),
                 cx,
             ));
+        let library = Group::new("Library").child(row(
+            "Sync library",
+            if settings.sync_library {
+                "Loads your playlists, likes, albums, and artists from Spotify"
+            } else {
+                "Orbit begins empty, and what you add stays here"
+            },
+            toggle("Sync library", settings.sync_library, |settings, on| {
+                settings.sync_library = on;
+            }),
+            cx,
+        ));
         let files = Group::new("Files")
             .child(row(
                 "Settings file",
@@ -667,7 +700,7 @@ impl Popup {
                 cx,
             ))
             .child(self.log.clone());
-        groups().child(startup).child(files)
+        groups().child(startup).child(library).child(files)
     }
 }
 

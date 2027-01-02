@@ -46,6 +46,7 @@ pub use lyrics::{Line, Lyrics, Sung, Words, sung};
 pub use meter::Meter;
 pub use outputs::{
     CAN_PICK_OUTPUT, default_output, is_built_in, outputs, own_volume, set_output, set_own_volume,
+    set_pause_on_change,
 };
 pub use player::{
     Event, Events, PlayOptions, Player, Repeat, Resume, Sound, SoundQuality, Source, Track,

@@ -130,6 +130,7 @@ impl Song {
 }
 
 /// Songs and albums, which Spotify keeps in one list. The latest come first.
+#[derive(Default)]
 pub struct Saved {
     pub songs: Vec<String>,
     pub albums: Vec<Collection>,

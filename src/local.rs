@@ -765,9 +765,15 @@ struct Store {
 
 impl Global for Store {}
 
-/// Whether changes stay here instead of going to Spotify.
+/// Whether changes to the profile stay here instead of going to Spotify.
 pub fn is_chosen(cx: &App) -> bool {
     !settings::get(cx).save_to_spotify
+}
+
+/// The same for changes to the library. Without the one on Spotify, nobody would see what became of
+/// them there.
+pub fn keeps_library(cx: &App) -> bool {
+    is_chosen(cx) || !settings::get(cx).sync_library
 }
 
 /// Reads the changes of the account that is signed in now.

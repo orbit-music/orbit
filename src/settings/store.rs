@@ -54,9 +54,12 @@ pub struct Settings {
     /// Where the audio comes from. Left out, that depends on your account.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub music_from: Option<MusicSource>,
+    /// Whether your library on Spotify is loaded. Otherwise, the library here is only what you add to
+    /// it in the app, and Spotify does not hear of it.
+    pub sync_library: bool,
     /// How much room played songs from YouTube may take, in gigabytes.
     pub saved_songs_gb: u32,
-    /// Whether the app opens with your last song, ready to play.
+    /// Whether the app opens with your last song and queue, ready to play, or with nothing.
     pub pick_up_where_left_off: bool,
     /// What swiping a song to the right with two fingers does.
     pub swipe_right: SwipeAction,
@@ -65,6 +68,9 @@ pub struct Settings {
     /// The name of the speakers or headphones to play on. Without one, music plays wherever your
     /// computer plays sound.
     pub play_on: Option<String>,
+    /// Whether music pauses when your computer switches to other speakers or headphones. It always
+    /// does when they are unplugged.
+    pub pause_on_device_change: bool,
     /// The speakers that play together with Orbit Link.
     pub orbit_link: Vec<Speaker>,
     /// How good songs from Spotify sound. Changes with the next song.
@@ -140,11 +146,13 @@ impl Default for Settings {
             start_page: StartPage::Home,
             save_to_spotify: true,
             music_from: None,
+            sync_library: true,
             saved_songs_gb: 1,
             pick_up_where_left_off: true,
             swipe_right: SwipeAction::Queue,
             swipe_left: SwipeAction::Like,
             play_on: None,
+            pause_on_device_change: false,
             orbit_link: Vec::new(),
             sound_quality: SoundQuality::High,
             even_volume: false,

@@ -13,7 +13,7 @@ use crate::{
     onboarding::{Onboarding, Stage},
     player::{Keeper, Playback},
     settings,
-    spotify::{linked, set_crossfade, set_equalizer, set_output},
+    spotify::{linked, set_crossfade, set_equalizer, set_output, set_pause_on_change},
     youtube,
 };
 
@@ -83,6 +83,7 @@ impl Windows {
         set_crossfade(settings::get(cx).crossfade);
         let settings = settings::get(cx);
         set_output(settings.play_on.as_deref());
+        set_pause_on_change(settings.pause_on_device_change);
         if let Some(group) = linked() {
             group.adjust(&settings.orbit_link);
         }
@@ -92,6 +93,7 @@ impl Windows {
             set_crossfade(settings::get(cx).crossfade);
             let settings = settings::get(cx);
             set_output(settings.play_on.as_deref());
+            set_pause_on_change(settings.pause_on_device_change);
             if let Some(group) = linked() {
                 group.adjust(&settings.orbit_link);
             }
@@ -103,6 +105,10 @@ impl Windows {
                 .update(cx, |playback, _| playback.set_sound(sound));
         });
         let library = cx.new(|_| Library::new());
+        let its_library = library.clone();
+        settings::observe_in_view(cx, move |_, cx| {
+            its_library.update(cx, Library::follow_settings);
+        });
         cx.observe(&library, |this, library, cx| {
             let songs = library.read(cx).other_liked_songs(cx);
             let liked = library.read(cx).liked_songs();

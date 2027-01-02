@@ -319,7 +319,7 @@ impl CollectionMenu {
                 let (library, playlist) = (library.clone(), playlist.clone());
                 let detail = if local::get(cx).is_made(&playlist.uri) {
                     "It is only on this computer, so it is gone for good."
-                } else if local::is_chosen(cx) {
+                } else if local::keeps_library(cx) {
                     "It disappears from Orbit, but stays on Spotify."
                 } else {
                     "It disappears from your library on all your devices."
