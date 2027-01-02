@@ -231,7 +231,8 @@ impl TryFrom<Vec<Color>> for Gradient {
     }
 }
 
-fn mix(from: Rgba, to: Rgba, amount: f32) -> Rgba {
+/// `from` with `amount` (0 to 1) of `to` in it.
+pub fn mix(from: Rgba, to: Rgba, amount: f32) -> Rgba {
     let mix = |from: f32, to: f32| from + (to - from) * amount;
     Rgba {
         r: mix(from.r, to.r),

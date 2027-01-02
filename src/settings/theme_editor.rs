@@ -20,7 +20,7 @@ use super::{
     Settings, change,
     group::{Group, row},
     popup::{choice, groups},
-    store::{get, observe_in_view},
+    store::{MatchSong, get, observe_in_view},
     themes::themes,
 };
 use crate::{
@@ -330,6 +330,20 @@ impl ThemeEditor {
                 cx,
             ))
             .child(row(t!("Home page art"), t!("From cold to hot"), art, cx))
+            .child(row(
+                t!("Match the song"),
+                t!("Uses the cover's colors"),
+                choice(
+                    [
+                        (t!("Off"), MatchSong::Off),
+                        (t!("Progress bar"), MatchSong::ProgressBar),
+                        (t!("Both"), MatchSong::Both),
+                    ],
+                    get(cx).match_song,
+                    |settings, choice| settings.match_song = choice,
+                ),
+                cx,
+            ))
             .child(row(
                 t!("Style"),
                 t!("Fits small details to the background"),

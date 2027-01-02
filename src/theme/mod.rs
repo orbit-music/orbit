@@ -15,7 +15,7 @@ use gpui_kit::{
 };
 
 pub use built_in::{DEFAULT, all as built_in};
-pub use palette::{Appearance, Color, Gradient, Palette, Part};
+pub use palette::{Appearance, Color, Gradient, Palette, Part, mix};
 
 use crate::settings;
 

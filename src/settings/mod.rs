@@ -21,7 +21,8 @@ pub use group::row;
 pub use popup::{Section, brand, open};
 pub use privacy::keep_past;
 pub use store::{
-    Settings, StartPage, SwipeAction, change, get, init, observe, observe_in_view, preview,
+    MatchSong, Settings, StartPage, SwipeAction, change, get, init, observe, observe_in_view,
+    preview,
 };
 pub use themes::app_themes;
 

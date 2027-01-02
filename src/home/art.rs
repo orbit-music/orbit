@@ -6,16 +6,16 @@ use gpui_kit::{
 };
 
 use crate::{
-    player::Playback,
-    settings,
-    theme::{self, Gradient},
+    player::{Blend, CoverColors, Playback, SongColors},
+    settings::{self, MatchSong},
 };
 
 /// Smooth for something this slow, at a fraction of the work of the display's full rate.
 /// That falls together with every second picture of the seek bar, so that none is drawn only for
 /// this.
 const FRAME: Duration = Duration::from_millis(58);
-/// The same while it warms up or cools down under the pointer, which is faster.
+/// The same while it warms up or cools down under the pointer or changes its colors, which is
+/// faster.
 const WARM_FRAME: Duration = Duration::from_millis(25);
 /// A picture that comes this much too early still counts.
 const EARLY: Duration = Duration::from_millis(5);
@@ -38,6 +38,7 @@ const RESTING: f32 = 0.3;
 /// circles where it is not. It flows faster while music plays and warms up under the pointer.
 pub struct Art {
     playback: Entity<Playback>,
+    colors: Entity<SongColors>,
     /// How far it has flowed, in seconds at full speed.
     phase: f32,
     speed: f32,
@@ -59,8 +60,12 @@ impl Art {
         // It rests while the window is in the background, and goes on after.
         cx.observe_window_activation(window, |_, _, cx| cx.notify())
             .detach();
+        let wanted = |choice| choice == MatchSong::Both;
+        let colors = cx.new(|cx| SongColors::new(playback.clone(), wanted, cx));
+        cx.observe(&colors, |_, _, cx| cx.notify()).detach();
         Self {
             playback,
+            colors,
             phase: 0.,
             speed: RESTING,
             place: Bounds::default(),
@@ -97,7 +102,8 @@ impl Art {
     /// Moves on, unless it is only drawn again because something else in the window moved.
     fn advance(&mut self, cx: &mut Context<Self>) {
         let is_warm = self.hovered || self.warmth > NO_WARMTH;
-        let wait = if is_warm { WARM_FRAME } else { FRAME };
+        let is_fast = is_warm || self.colors.read(cx).is_changing(cx);
+        let wait = if is_fast { WARM_FRAME } else { FRAME };
         let elapsed = self.last_frame.elapsed();
         if elapsed + EARLY < wait {
             return;
@@ -115,13 +121,17 @@ impl Art {
         self.warmth = ease(self.warmth, warmth, elapsed * 5.);
         self.phase += self.speed * elapsed;
 
+        self.draw_again(wait, cx);
+    }
+
+    fn draw_again(&mut self, wait: Duration, cx: &mut Context<Self>) {
         self.next_frame = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
             let _ = this.update(cx, |_, cx| cx.notify());
         });
     }
 
-    fn paint(&mut self, colors: Gradient, window: &mut Window) {
+    fn paint(&mut self, colors: Blend, window: &mut Window) {
         let place = self.place;
         let is_warm = self.warmth > NO_WARMTH;
         let field = Field {
@@ -156,13 +166,16 @@ impl Render for Art {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if window.is_window_active() && settings::get(cx).moving_art && !cx.reduce_motion() {
             self.advance(cx);
+        } else if self.colors.read(cx).is_changing(cx) {
+            self.draw_again(WARM_FRAME, cx);
         }
         let art = cx.entity();
         // The page finds its place first, and only then everything is painted.
         canvas(
             |_, _, _| {},
             move |_, _, window, cx| {
-                let colors = theme::active(cx).art.clone();
+                let colors = art.read(cx).colors.read(cx);
+                let colors = colors.blend(|theme| &theme.art, CoverColors::art, cx);
                 art.update(cx, |art, _| art.paint(colors, window));
             },
         )
@@ -178,7 +191,7 @@ struct Field {
     /// Where the pointer is from the corner, and how much warmth it gives.
     pointer: Point<Pixels>,
     warmth: f32,
-    colors: Gradient,
+    colors: Blend,
 }
 
 /// A mark with its place from the corner.

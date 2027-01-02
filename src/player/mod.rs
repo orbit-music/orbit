@@ -1,6 +1,7 @@
 //! Playback state and the bar that controls it.
 
 mod clock;
+mod cover_colors;
 mod left_off;
 mod link_page;
 mod now_playing;
@@ -10,8 +11,10 @@ mod player_bar;
 mod queue_panel;
 mod seek_bar;
 mod setup;
+mod song_colors;
 mod spectrum;
 
+pub use cover_colors::CoverColors;
 pub use left_off::Keeper;
 pub use now_playing::NowPlaying;
 pub use playback::{Habits, Playback};
@@ -19,6 +22,7 @@ pub use player_bar::{HEIGHT as PLAYER_BAR_HEIGHT, PlayerBar};
 pub use queue_panel::{QueuePanel, WIDTH as QUEUE_WIDTH};
 pub use seek_bar::HEIGHT as SEEK_BAR_HEIGHT;
 pub use setup::{SetupLine, SetupPanel, open as open_setup};
+pub use song_colors::{Blend, SongColors};
 
 use gpui_kit::{Context, Entity};
 

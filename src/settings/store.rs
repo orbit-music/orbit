@@ -46,6 +46,8 @@ pub struct Settings {
     /// How strongly it does, from 0 to 100.
     #[schemars(range(max = 100))]
     pub visualizer_sensitivity: u8,
+    /// What has the colors of the song's cover instead of the theme's.
+    pub match_song: MatchSong,
     /// Turns all animations off. Otherwise your system decides.
     pub reduce_motion: bool,
     /// The page you see when the app opens.
@@ -100,6 +102,15 @@ pub struct Settings {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
+pub enum MatchSong {
+    Off,
+    ProgressBar,
+    /// The progress bar and the art on the home page.
+    Both,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 pub enum StartPage {
     Home,
     Search,
@@ -145,6 +156,7 @@ impl Default for Settings {
             moving_art: true,
             visualizer: true,
             visualizer_sensitivity: 25,
+            match_song: MatchSong::Off,
             reduce_motion: false,
             start_page: StartPage::Home,
             save_to_spotify: true,

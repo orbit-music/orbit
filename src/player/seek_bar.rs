@@ -10,11 +10,10 @@ use gpui_kit::{
     px, size,
 };
 
-use super::{Playback, TogglePlay, spectrum::Spectrum};
+use super::{Blend, CoverColors, Playback, SongColors, TogglePlay, spectrum::Spectrum};
 use crate::{
-    settings,
+    settings::{self, MatchSong},
     spotify::Meter,
-    theme::{self, Gradient},
 };
 
 /// The width of a bar, the distance from one to the next, and its height when it is quiet.
@@ -40,7 +39,6 @@ const FRAME: Duration = Duration::from_millis(25);
 const BACKGROUND_FRAME: Duration = Duration::from_millis(42);
 /// The same while only the playhead moves, which is slow.
 const SLOW_FRAME: Duration = Duration::from_millis(64);
-
 /// The seek bar: a row of bars that are colored up to the playhead and swell under the pointer.
 /// While music plays they show the sound, from the bass on the left to the high tones on the right.
 ///
@@ -55,6 +53,7 @@ pub struct SeekBar {
     /// What it follows while muted.
     silence: Meter,
     next_frame: Task<()>,
+    colors: Entity<SongColors>,
 }
 
 impl SeekBar {
@@ -65,6 +64,9 @@ impl SeekBar {
     ) -> Self {
         cx.observe(&slider, |_, _, cx| cx.notify()).detach();
         settings::observe_in_view(cx, |_, cx| cx.notify());
+        let wanted = |choice| choice != MatchSong::Off;
+        let colors = cx.new(|cx| SongColors::new(playback.clone(), wanted, cx));
+        cx.observe(&colors, |_, _, cx| cx.notify()).detach();
         Self {
             slider,
             playback,
@@ -74,6 +76,7 @@ impl SeekBar {
             spectrum: Spectrum::new(),
             silence: Meter::default(),
             next_frame: Task::ready(()),
+            colors,
         }
     }
 
@@ -99,6 +102,9 @@ impl SeekBar {
                 wait = Some(if active { FRAME } else { BACKGROUND_FRAME });
             }
             sound = (self.spectrum.heights(), self.spectrum.at_playhead());
+        }
+        if self.colors.read(cx).is_changing(cx) {
+            wait = Some(FRAME);
         }
         if let Some(wait) = wait
             && !cx.reduce_motion()
@@ -133,6 +139,8 @@ impl Render for SeekBar {
             cx,
         );
         let focused = self.focus.is_focused(window) && window.last_input_was_keyboard();
+        let colors = self.colors.read(cx);
+        let played = colors.blend(|theme| &theme.seek_bar, CoverColors::seek_bar, cx);
         let (sound, sound_at_playhead) = self.follow_sound(window, cx);
         let bars = Bars {
             sound,
@@ -140,7 +148,7 @@ impl Render for SeekBar {
             progress: self.progress(cx),
             pointer_x: self.pointer_x,
             swell,
-            played: theme::active(cx).seek_bar.clone(),
+            played,
             playhead: if focused {
                 cx.theme().ring
             } else {
@@ -198,7 +206,7 @@ struct Bars {
     progress: f32,
     pointer_x: Pixels,
     swell: f32,
-    played: Gradient,
+    played: Blend,
     playhead: Hsla,
     sound_at_playhead: f32,
     rest: Hsla,
