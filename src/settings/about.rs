@@ -20,6 +20,10 @@ const MAKER_PAGE: &str = "https://github.com/krixiup";
 /// Readable on dark and light themes alike.
 const LINK: u32 = 0x427df0;
 
+/// The size of the logo, and how much of that is empty above and below it.
+const LOGO: f32 = 64.;
+const LOGO_EMPTY: f32 = 13.;
+
 /// Where people can support the app.
 const SUPPORT: Brand = Brand {
     label: text!("Support on Ko-fi"),
@@ -33,16 +37,18 @@ pub fn about(cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     v_flex()
         .items_center()
-        .pt(px(88.))
+        // In the middle of the popup.
+        .pt(px(111.))
         .text_sm()
         .child(
             Icon::new(Glyph::Logo)
-                .size(px(64.))
+                .size(px(LOGO))
+                .my(px(-LOGO_EMPTY))
                 .text_color(theme.foreground),
         )
         .child(
             div()
-                .pt_4()
+                .pt_3()
                 .text_base()
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(crate::NAME),
@@ -53,7 +59,7 @@ pub fn about(cx: &App) -> impl IntoElement {
         )))
         .child(
             h_flex()
-                .pt_6()
+                .pt_2()
                 .gap(px(5.))
                 .child(t!("Made with"))
                 .child(
