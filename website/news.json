@@ -1,5 +1,45 @@
 [
   {
+    "version": "0.4.0",
+    "features": [
+      {
+        "title": "Five languages",
+        "text": "Use Orbit in English, Spanish, French, German, or Portuguese.",
+        "picture": "languages.png",
+        "size": [2000, 880],
+        "shows": "The language menu, with a flag next to each language"
+      },
+      {
+        "title": "Tidier settings",
+        "text": "Every section has its own icon and topic, so things are easier to find.",
+        "picture": "settings.png",
+        "size": [2000, 1000],
+        "shows": "The ten sections of the settings, each with an icon"
+      }
+    ],
+    "new": [
+      {
+        "title": "Sync library",
+        "text": "Load your Spotify library, or start with an empty one"
+      },
+      {
+        "title": "Start with",
+        "text": "Open Orbit with your last queue, or with nothing"
+      },
+      {
+        "title": "Pause on device change",
+        "text": "Pause when your computer switches to other speakers or headphones"
+      }
+    ],
+    "better": [
+      "Orbit asks before it clears your history, queue, or saved songs",
+      "You can clear your history and recent searches in Settings > Privacy",
+      "Setting up Orbit is easier to follow",
+      "The setup tells you when it can't reach Spotify"
+    ],
+    "note": "Change the language in Settings > General. Spot a wrong translation? Tell us on Discord."
+  },
+  {
     "version": "0.3.0",
     "features": [
       {
