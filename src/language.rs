@@ -253,6 +253,11 @@ mod tests {
 
     use super::*;
 
+    /// Git ends lines with `\r\n` on Windows.
+    fn read(path: &Path) -> String {
+        fs::read_to_string(path).unwrap().replace("\r\n", "\n")
+    }
+
     /// Everything between `t!("` or `text!("` and the end of that text, in all of the code.
     fn used() -> BTreeSet<String> {
         fn look_in(folder: &Path, used: &mut BTreeSet<String>) {
@@ -261,9 +266,9 @@ mod tests {
                 if path.is_dir() {
                     look_in(&path, used);
                 } else if !path.ends_with("language.rs") {
-                    texts_in(&fs::read_to_string(&path).unwrap(), used);
+                    texts_in(&read(&path), used);
                 } else {
-                    let code = fs::read_to_string(&path).unwrap();
+                    let code = read(&path);
                     let (code, _) = code.split_once("#[cfg(test)]").unwrap();
                     let (_, code) = code.split_once("pub fn weekday").unwrap();
                     texts_in(code, used);
