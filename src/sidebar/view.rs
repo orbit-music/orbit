@@ -1,5 +1,5 @@
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, FontWeight, Hsla, SharedString, Window,
+    AnyElement, App, Context, Div, Entity, FontWeight, Hsla, Pixels, SharedString, Window,
     base::{Transition, transition},
     component::{
         ActiveTheme, Icon, Sizable, button::Button, h_flex, scroll::ScrollableElement, v_flex,
@@ -29,6 +29,8 @@ pub struct Sidebar {
     playback: Entity<Playback>,
     page: Page,
     collapsed: bool,
+    /// How far it is open right now, from 0 to 1.
+    expansion: f32,
 }
 
 impl Sidebar {
@@ -55,7 +57,17 @@ impl Sidebar {
             playback,
             page,
             collapsed,
+            expansion: 1.,
         }
+    }
+
+    /// Opens or closes further. Returns how wide it is, which has to be known to keep its picture.
+    pub fn slide(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Pixels {
+        let motion = &cx.theme().motion;
+        let policy = Transition::new(motion.duration_slow).easing(motion.easing_move.clone());
+        let target = if self.collapsed { 0. } else { 1. };
+        self.expansion = transition("sidebar-expansion", target, policy, window, cx);
+        layout::width(self.expansion)
     }
 
     pub fn page(&self) -> &Page {
@@ -330,17 +342,12 @@ fn bottom_fade(surface: Hsla) -> Div {
 
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let motion = &cx.theme().motion;
-        let policy = Transition::new(motion.duration_slow).easing(motion.easing_move.clone());
-        let target = if self.collapsed { 0. } else { 1. };
-        let expansion = transition("sidebar-expansion", target, policy, window, cx);
+        let expansion = self.expansion;
         let title_opacity = layout::title_opacity(expansion);
 
         let account = account_row(&self.account, expansion, title_opacity, cx);
         v_flex()
-            .flex_none()
-            .h_full()
-            .w(layout::width(expansion))
+            .size_full()
             .overflow_hidden()
             .bg(cx.theme().sidebar)
             .text_sm()

@@ -26,8 +26,11 @@ use crate::{
 };
 
 const COVER_SIZE: Pixels = px(48.);
+const BELOW: Pixels = px(16.);
+pub const HEIGHT: Pixels = px(64.);
 
-/// The bar along the bottom of the window.
+/// The bar along the bottom of the window, below the [`SeekBar`]. That one is drawn on its own, as it
+/// moves all the time and the rest hardly ever changes.
 pub struct PlayerBar {
     playback: Entity<Playback>,
     library: Entity<Library>,
@@ -66,12 +69,20 @@ impl PlayerBar {
             });
         })
         .detach();
-        cx.observe_in(&playback, window, |this, _, window, cx| {
+        // Playback changes several times a second, but the time shown only once.
+        let shown = |playback: &Playback| (playback.situation(), playback.position() as u32);
+        let mut before = shown(playback.read(cx));
+        cx.observe_in(&playback, window, move |this, playback, window, cx| {
             this.sync_sliders(window, cx);
             this.follow_song(cx);
-            cx.notify();
+            let now = shown(playback.read(cx));
+            if before != now {
+                before = now;
+                cx.notify();
+            }
         })
         .detach();
+        cx.observe(&volume, |_, _, cx| cx.notify()).detach();
         cx.observe(&library, |_, _, cx| cx.notify()).detach();
 
         let output = CAN_PICK_OUTPUT.then(|| cx.new(|cx| OutputButton::new(playback.clone(), cx)));
@@ -90,6 +101,10 @@ impl PlayerBar {
         this.sync_sliders(window, cx);
         this.follow_song(cx);
         this
+    }
+
+    pub fn seek_bar(&self) -> &Entity<SeekBar> {
+        &self.seek_bar
     }
 
     pub fn set_lyrics_open(&mut self, open: bool, cx: &mut Context<Self>) {
@@ -446,21 +461,16 @@ impl PlayerBar {
 
 impl Render for PlayerBar {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex()
-            .flex_none()
-            .w_full()
+        h_flex()
+            .size_full()
+            .gap_6()
+            .px_4()
+            .pb(BELOW)
             .bg(cx.theme().status_bar)
             .text_sm()
-            .child(plays_on_space(div(), cx).child(self.seek_bar.clone()))
-            .child(
-                h_flex()
-                    .gap_6()
-                    .px_4()
-                    .pb_4()
-                    .child(self.render_now_playing(cx))
-                    .child(self.render_transport(cx))
-                    .child(self.render_extras(cx)),
-            )
+            .child(self.render_now_playing(cx))
+            .child(self.render_transport(cx))
+            .child(self.render_extras(cx))
     }
 }
 

@@ -1,8 +1,8 @@
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
-    App, Bounds, Context, Entity, MouseMoveEvent, Pixels, Point, Rgba, Task, Window, canvas, div,
-    fill, point, prelude::*, px, size,
+    Bounds, Context, Entity, Pixels, Point, Rgba, Size, Task, Window, canvas, div, fill, point,
+    prelude::*, px, size,
 };
 
 use crate::{
@@ -12,7 +12,13 @@ use crate::{
 };
 
 /// Smooth for something this slow, at a fraction of the work of the display's full rate.
-const FRAME: Duration = Duration::from_millis(33);
+/// That falls together with every second picture of the seek bar, so that none is drawn only for
+/// this.
+const FRAME: Duration = Duration::from_millis(58);
+/// The same while it warms up or cools down under the pointer, which is faster.
+const WARM_FRAME: Duration = Duration::from_millis(25);
+/// A picture that comes this much too early still counts.
+const EARLY: Duration = Duration::from_millis(5);
 /// The distance between marks, and the sizes of the coldest and the hottest.
 const PITCH: f32 = 10.;
 const MIN_MARK: f32 = 1.5;
@@ -22,6 +28,8 @@ const LEFT: f32 = 400.;
 const FADE_IN: f32 = 110.;
 /// Cooler marks than this are not worth drawing.
 const COLDEST: f32 = 0.015;
+/// Less warmth than this from the pointer does not show.
+const NO_WARMTH: f32 = 0.01;
 /// How fast it flows while music plays, and otherwise.
 const PLAYING: f32 = 1.;
 const RESTING: f32 = 0.3;
@@ -33,10 +41,14 @@ pub struct Art {
     /// How far it has flowed, in seconds at full speed.
     phase: f32,
     speed: f32,
+    /// Where the page has room for it, in the window.
+    place: Bounds<Pixels>,
     /// Where the pointer is or last was, and how much warmth it gives.
     pointer: Point<Pixels>,
     warmth: f32,
     hovered: bool,
+    /// The marks that were drawn last, and for what. Often they can be drawn again as they are.
+    drawn: Option<(Field, Vec<Mark>)>,
     last_frame: Instant,
     /// Set while the art is on screen, because drawing it asks for the next frame.
     next_frame: Task<()>,
@@ -51,17 +63,47 @@ impl Art {
             playback,
             phase: 0.,
             speed: RESTING,
+            place: Bounds::default(),
             pointer: Point::default(),
             warmth: 0.,
             hovered: false,
+            drawn: None,
             last_frame: Instant::now(),
             next_frame: Task::ready(()),
         }
     }
 
+    /// Keeps room for the art, which is drawn there but behind the page. It feels the pointer there.
+    pub fn place(art: &Entity<Self>) -> impl IntoElement + use<> {
+        let (placed, pointed, hovered) = (art.clone(), art.clone(), art.clone());
+        div()
+            .id("home-art")
+            .size_full()
+            .on_mouse_move(move |event, _, cx| {
+                pointed.update(cx, |art, _| art.pointer = event.position);
+            })
+            .on_hover(move |is_hovered, _, cx| {
+                hovered.update(cx, |art, _| art.hovered = *is_hovered);
+            })
+            .child(
+                canvas(
+                    move |bounds, _, cx| placed.update(cx, |art, _| art.place = bounds),
+                    |_, _, _, _| {},
+                )
+                .size_full(),
+            )
+    }
+
+    /// Moves on, unless it is only drawn again because something else in the window moved.
     fn advance(&mut self, cx: &mut Context<Self>) {
+        let is_warm = self.hovered || self.warmth > NO_WARMTH;
+        let wait = if is_warm { WARM_FRAME } else { FRAME };
+        let elapsed = self.last_frame.elapsed();
+        if elapsed + EARLY < wait {
+            return;
+        }
         // A long pause must not make it jump.
-        let elapsed = self.last_frame.elapsed().min(FRAME * 3).as_secs_f32();
+        let elapsed = elapsed.min(FRAME * 2).as_secs_f32();
         self.last_frame = Instant::now();
         let speed = if self.playback.read(cx).is_playing() {
             PLAYING
@@ -74,8 +116,38 @@ impl Art {
         self.phase += self.speed * elapsed;
 
         self.next_frame = cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(FRAME).await;
+            cx.background_executor().timer(wait).await;
             let _ = this.update(cx, |_, cx| cx.notify());
+        });
+    }
+
+    fn paint(&mut self, colors: Gradient, window: &mut Window) {
+        let place = self.place;
+        let is_warm = self.warmth > NO_WARMTH;
+        let field = Field {
+            size: place.size,
+            phase: self.phase,
+            pointer: if is_warm {
+                self.pointer - place.origin
+            } else {
+                Point::default()
+            },
+            warmth: if is_warm { self.warmth } else { 0. },
+            colors,
+        };
+        let (_, marks) = match self.drawn.take().filter(|(drawn, _)| *drawn == field) {
+            Some(drawn) => self.drawn.insert(drawn),
+            None => {
+                let marks = field.marks();
+                self.drawn.insert((field, marks))
+            }
+        };
+        // No mark covers another, so none has to be put in front of the others.
+        window.paint_layer(|window| {
+            for mark in marks {
+                let bounds = mark.bounds + place.origin;
+                window.paint_quad(fill(bounds, mark.color).corner_radii(mark.radius));
+            }
         });
     }
 }
@@ -85,41 +157,42 @@ impl Render for Art {
         if window.is_window_active() && settings::get(cx).moving_art && !cx.reduce_motion() {
             self.advance(cx);
         }
-        let field = Field {
-            phase: self.phase,
-            pointer: self.pointer,
-            warmth: self.warmth,
-            colors: theme::active(cx).art.clone(),
-        };
-        div()
-            .id("home-art")
-            .size_full()
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, _| {
-                this.pointer = event.position;
-            }))
-            .on_hover(cx.listener(|this, hovered, _, _| this.hovered = *hovered))
-            .child(
-                canvas(
-                    |_, _, _| {},
-                    move |bounds, _, window, cx| field.paint(bounds, window, cx),
-                )
-                .size_full(),
-            )
+        let art = cx.entity();
+        // The page finds its place first, and only then everything is painted.
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, cx| {
+                let colors = theme::active(cx).art.clone();
+                art.update(cx, |art, _| art.paint(colors, window));
+            },
+        )
+        .size_full()
     }
 }
 
+/// Everything that the marks depend on.
+#[derive(Clone, PartialEq)]
 struct Field {
+    size: Size<Pixels>,
     phase: f32,
+    /// Where the pointer is from the corner, and how much warmth it gives.
     pointer: Point<Pixels>,
     warmth: f32,
     colors: Gradient,
 }
 
+/// A mark with its place from the corner.
+struct Mark {
+    bounds: Bounds<Pixels>,
+    radius: Pixels,
+    color: Rgba,
+}
+
 impl Field {
-    fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window, _: &mut App) {
-        let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-        let pointer = self.pointer - bounds.origin;
-        let pointer = (f32::from(pointer.x), f32::from(pointer.y));
+    fn marks(&self) -> Vec<Mark> {
+        let mut marks = Vec::new();
+        let (width, height) = (f32::from(self.size.width), f32::from(self.size.height));
+        let pointer = (f32::from(self.pointer.x), f32::from(self.pointer.y));
         // It spreads over what the text leaves free, a little to the right to make room for the
         // island. In a small window the text covers the island instead of everything shrinking.
         let free = (width - LEFT).max(0.);
@@ -144,16 +217,18 @@ impl Field {
                 }
                 let mark = MIN_MARK + (MAX_MARK - MIN_MARK) * (heat / 0.85).min(1.).powf(0.8);
                 let roundness = 1. - smooth((heat - 0.3) / 0.45);
-                let origin = bounds.origin + point(px(x - mark / 2.), px(y - mark / 2.));
-                let bounds = Bounds::new(origin, size(px(mark), px(mark)));
-                let radius = px(mark / 2. * roundness);
-                let color = Rgba {
-                    a: smooth(heat / 0.1),
-                    ..self.colors.at(heat)
-                };
-                window.paint_quad(fill(bounds, color).corner_radii(radius));
+                let corner = point(px(x - mark / 2.), px(y - mark / 2.));
+                marks.push(Mark {
+                    bounds: Bounds::new(corner, size(px(mark), px(mark))),
+                    radius: px(mark / 2. * roundness),
+                    color: Rgba {
+                        a: smooth(heat / 0.1),
+                        ..self.colors.at(heat)
+                    },
+                });
             }
         }
+        marks
     }
 }
 

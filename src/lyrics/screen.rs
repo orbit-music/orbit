@@ -104,6 +104,7 @@ impl LyricsScreen {
         cx.observe(&playback, |this, _, cx| {
             if this.open {
                 this.follow_song(cx);
+                cx.notify();
             }
         })
         .detach();

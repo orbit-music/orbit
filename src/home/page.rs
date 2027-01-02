@@ -91,6 +91,12 @@ impl Shown {
 }
 
 impl HomePage {
+    /// What moves behind the page. It is drawn on its own, or the whole page would have to be drawn
+    /// with it each time.
+    pub fn art(&self) -> &Entity<Art> {
+        &self.art
+    }
+
     pub fn new(
         account: Entity<Account>,
         library: Entity<Library>,
@@ -258,7 +264,7 @@ impl HomePage {
             .relative()
             .flex_none()
             .h(HERO_HEIGHT)
-            .child(div().absolute().inset_0().child(self.art.clone()))
+            .child(div().absolute().inset_0().child(Art::place(&self.art)))
             .child(
                 v_flex()
                     .size_full()

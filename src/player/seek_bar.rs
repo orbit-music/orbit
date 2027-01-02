@@ -5,12 +5,12 @@ use gpui_kit::{
     base::{Slider, SliderIndicator, SliderTrack, Transition, transition},
     canvas,
     component::{ActiveTheme, slider::SliderState},
-    fill, point,
+    div, fill, point,
     prelude::*,
     px, size,
 };
 
-use super::{Playback, spectrum::Spectrum};
+use super::{Playback, TogglePlay, spectrum::Spectrum};
 use crate::{
     settings,
     spotify::Meter,
@@ -27,14 +27,17 @@ const SWELL_RADIUS: f32 = 56.;
 /// How much the loudest sound raises a bar, and the highest any bar gets.
 const SOUND: f32 = 24.;
 const MAX_HEIGHT: f32 = 28.;
-const HEIGHT: f32 = 34.;
+pub const HEIGHT: Pixels = px(MAX_PLAYHEAD);
 /// The width of the playhead, and its height when it is quiet and at most. It grows with the bars
 /// around it and stays taller than them, or it would get lost among them.
 const PLAYHEAD: f32 = 3.;
 const QUIET_PLAYHEAD: f32 = 14.;
-const MAX_PLAYHEAD: f32 = HEIGHT;
-/// The time between pictures while the sound moves the bars.
-const FRAME: Duration = Duration::from_millis(16);
+const MAX_PLAYHEAD: f32 = 34.;
+/// The time between pictures while the sound moves the bars. The display then shows 30 of them a
+/// second, as it waits for its next turn.
+const FRAME: Duration = Duration::from_millis(25);
+/// The same while another window is in front.
+const BACKGROUND_FRAME: Duration = Duration::from_millis(42);
 /// The same while only the playhead moves, which is slow.
 const SLOW_FRAME: Duration = Duration::from_millis(64);
 
@@ -93,7 +96,7 @@ impl SeekBar {
             if playback.is_playing() || !self.spectrum.is_flat() {
                 // Often it is next to what the person is working in, where it need not be as smooth.
                 let active = window.is_window_active();
-                wait = Some(if active { FRAME } else { FRAME * 2 });
+                wait = Some(if active { FRAME } else { BACKGROUND_FRAME });
             }
             sound = (self.spectrum.heights(), self.spectrum.at_playhead());
         }
@@ -146,14 +149,14 @@ impl Render for SeekBar {
             rest: cx.theme().scrollbar_thumb,
         };
 
-        Slider::new(&self.slider)
+        let slider = Slider::new(&self.slider)
             .accessibility_label(t!("Seek"))
             .track_focus(&self.focus)
             .w_full()
             .child(
                 SliderTrack::new(&self.slider)
                     .w_full()
-                    .h(px(HEIGHT))
+                    .h(HEIGHT)
                     .cursor_pointer()
                     .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
                         this.pointer_x = event.position.x;
@@ -174,7 +177,19 @@ impl Render for SeekBar {
                                 .size_full(),
                             ),
                     ),
-            )
+            );
+        div()
+            .flex_none()
+            .w_full()
+            .bg(cx.theme().status_bar)
+            // A slider has no use for Space, but takes focus when it is dragged.
+            .on_action(cx.listener(|this, _: &TogglePlay, _, cx| {
+                this.playback.update(cx, |playback, cx| {
+                    playback.toggle_play();
+                    cx.notify();
+                });
+            }))
+            .child(slider)
     }
 }
 
@@ -194,7 +209,7 @@ impl Bars {
         let width = f32::from(bounds.size.width);
         let played = width * self.progress;
         let pointer = f32::from(self.pointer_x - bounds.origin.x);
-        let mut bar = |x: f32, width: f32, height: f32, color: Hsla| {
+        let bar = |window: &mut Window, x: f32, width: f32, height: f32, color: Hsla| {
             // Both halves get the same whole number of pixels, or the bar would wobble around its
             // middle as it grows.
             let half = window.pixel_snap(px(height / 2.));
@@ -206,23 +221,26 @@ impl Bars {
         let count = bars_in(width);
         // What is left over goes to both ends.
         let start = (width - count as f32 * SPACING + SPACING - BAR) / 2.;
-        for ix in 0..count {
-            let x = start + ix as f32 * SPACING;
-            let middle = x + BAR / 2.;
-            let sound = self.sound.get(ix).copied().unwrap_or(0.);
-            let height = QUIET + SOUND * sound + SWELL * self.swell * swell_at(middle - pointer);
-            let height = height.min(MAX_HEIGHT);
-            let color = if middle < played {
-                self.played.at(middle / played).into()
-            } else {
-                // Brighter where it is louder, or the sound would hardly show on this side.
-                self.rest.blend(self.playhead.opacity(0.3 * sound))
-            };
-            bar(x, BAR, height, color);
-        }
+        // None covers another, so none has to be put in front of the others.
+        window.paint_layer(|window| {
+            for ix in 0..count {
+                let x = start + ix as f32 * SPACING;
+                let middle = x + BAR / 2.;
+                let sound = self.sound.get(ix).copied().unwrap_or(0.);
+                let swell = SWELL * self.swell * swell_at(middle - pointer);
+                let height = (QUIET + SOUND * sound + swell).min(MAX_HEIGHT);
+                let color = if middle < played {
+                    self.played.at(middle / played).into()
+                } else {
+                    // Brighter where it is louder, or the sound would hardly show on this side.
+                    self.rest.blend(self.playhead.opacity(0.3 * sound))
+                };
+                bar(window, x, BAR, height, color);
+            }
+        });
         let playhead = (played - PLAYHEAD / 2.).clamp(0., (width - PLAYHEAD).max(0.));
         let height = QUIET_PLAYHEAD + (MAX_PLAYHEAD - QUIET_PLAYHEAD) * self.sound_at_playhead;
-        bar(playhead, PLAYHEAD, height, self.playhead);
+        bar(window, playhead, PLAYHEAD, height, self.playhead);
     }
 }
 

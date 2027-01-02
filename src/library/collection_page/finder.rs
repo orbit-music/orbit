@@ -133,6 +133,8 @@ impl Finder {
             }
             _ => {}
         });
+        // It is drawn as a part of the page, which is only drawn again if it changes.
+        cx.observe(&field, |_, _, cx| cx.notify()).detach();
         Self {
             field,
             is_open: false,

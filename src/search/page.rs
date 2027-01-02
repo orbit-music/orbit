@@ -143,6 +143,8 @@ impl SearchPage {
             _ => {}
         })
         .detach();
+        // It is drawn as a part of this page, which is only drawn again if it changes.
+        cx.observe(&field, |_, _, cx| cx.notify()).detach();
         cx.observe_in(&library, window, |this, library, window, cx| {
             this.follow_person(cx);
             // Whoever signed out takes their search along.

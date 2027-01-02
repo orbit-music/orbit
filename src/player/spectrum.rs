@@ -1,9 +1,6 @@
 //! Turns sound into the shape of the bars that show it.
 
-use std::{
-    f32::consts::{PI, TAU},
-    time::Instant,
-};
+use std::{f32::consts::TAU, sync::OnceLock, time::Instant};
 
 use crate::spotify::Meter;
 
@@ -204,11 +201,11 @@ struct Tones(Vec<f32>);
 impl Tones {
     fn new(sound: &[f32]) -> Self {
         let length = sound.len();
-        let fade = |ix: usize| 0.5 - 0.5 * (TAU * ix as f32 / length as f32).cos();
+        let Waves { fade, turns } = Waves::of(length);
         // Fades in and out, or the edges would sound like clicks.
-        let faded = sound.iter().enumerate();
-        let mut parts: Vec<_> = faded.map(|(ix, sample)| (sample * fade(ix), 0.)).collect();
-        transform(&mut parts);
+        let faded = sound.iter().zip(fade);
+        let mut parts: Vec<_> = faded.map(|(sample, fade)| (sample * fade, 0.)).collect();
+        transform(&mut parts, turns);
         let strengths = parts[..length / 2]
             .iter()
             .map(|(re, im)| re.hypot(*im) * 4. / length as f32);
@@ -229,10 +226,33 @@ impl Tones {
     }
 }
 
-/// The fast Fourier transform, in place. The number of values has to be a power of 2.
-fn transform(values: &mut [(f32, f32)]) {
+/// What the sound is multiplied with, which is the same each time.
+struct Waves {
+    fade: Vec<f32>,
+    /// The sine and cosine of the first half of a turn backwards, in as many steps as half the
+    /// values.
+    turns: Vec<(f32, f32)>,
+}
+
+impl Waves {
+    /// Those for this many values, which has to be a power of 2. They are kept from the first time.
+    fn of(length: usize) -> &'static Self {
+        static KEPT: [OnceLock<Waves>; usize::BITS as usize] =
+            [const { OnceLock::new() }; usize::BITS as usize];
+        assert!(length.is_power_of_two() && length > 1);
+        KEPT[length.ilog2() as usize].get_or_init(|| {
+            let turn = |ix: usize| TAU * ix as f32 / length as f32;
+            Self {
+                fade: (0..length).map(|ix| 0.5 - 0.5 * turn(ix).cos()).collect(),
+                turns: (0..length / 2).map(|ix| (-turn(ix)).sin_cos()).collect(),
+            }
+        })
+    }
+}
+
+/// The fast Fourier transform, in place, with the `turns` for this many values.
+fn transform(values: &mut [(f32, f32)], turns: &[(f32, f32)]) {
     let length = values.len();
-    assert!(length.is_power_of_two() && length > 1);
     let shift = usize::BITS - length.ilog2();
     for ix in 0..length {
         let other = ix.reverse_bits() >> shift;
@@ -242,12 +262,10 @@ fn transform(values: &mut [(f32, f32)]) {
     }
     let mut half = 1;
     while half < length {
-        let turns: Vec<_> = (0..half)
-            .map(|ix| (-PI * ix as f32 / half as f32).sin_cos())
-            .collect();
+        let turns = turns.iter().step_by(turns.len() / half);
         for block in values.chunks_exact_mut(half * 2) {
             let (left, right) = block.split_at_mut(half);
-            for ((a, b), (sin, cos)) in left.iter_mut().zip(right).zip(&turns) {
+            for ((a, b), (sin, cos)) in left.iter_mut().zip(right).zip(turns.clone()) {
                 let turned = (b.0 * cos - b.1 * sin, b.0 * sin + b.1 * cos);
                 *b = (a.0 - turned.0, a.1 - turned.1);
                 *a = (a.0 + turned.0, a.1 + turned.1);

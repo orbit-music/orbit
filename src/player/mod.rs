@@ -15,8 +15,9 @@ mod spectrum;
 pub use left_off::Keeper;
 pub use now_playing::NowPlaying;
 pub use playback::{Habits, Playback};
-pub use player_bar::PlayerBar;
+pub use player_bar::{HEIGHT as PLAYER_BAR_HEIGHT, PlayerBar};
 pub use queue_panel::{QueuePanel, WIDTH as QUEUE_WIDTH};
+pub use seek_bar::HEIGHT as SEEK_BAR_HEIGHT;
 pub use setup::{SetupLine, SetupPanel, open as open_setup};
 
 use gpui_kit::{Context, Entity};

@@ -113,6 +113,25 @@ impl Default for Habits {
     }
 }
 
+/// What shows of playback in different places, apart from the time, which passes all along.
+#[derive(Clone, PartialEq)]
+pub struct Situation {
+    track: Option<(SharedString, SharedString, SharedString)>,
+    has_cover: bool,
+    playing: bool,
+    starting: bool,
+    loading: bool,
+    connected: bool,
+    obstacle: Option<Obstacle>,
+    needs_setup: bool,
+    preparing: Option<f32>,
+    problem: Option<&'static str>,
+    shuffled: bool,
+    repeat: Repeat,
+    volume: f32,
+    muted: bool,
+}
+
 pub struct Track {
     uri: SharedString,
     pub title: SharedString,
@@ -361,6 +380,32 @@ impl Playback {
 
     pub fn obstacle(&self) -> Option<Obstacle> {
         self.obstacle
+    }
+
+    pub fn situation(&self) -> Situation {
+        let track = self.track.as_ref();
+        let names = |track: &Track| {
+            let Track {
+                uri, title, artist, ..
+            } = track;
+            (uri.clone(), title.clone(), artist.clone())
+        };
+        Situation {
+            track: track.map(names),
+            has_cover: track.is_some_and(|track| track.cover.is_some()),
+            playing: self.playing,
+            starting: self.starting,
+            loading: self.is_loading(),
+            connected: self.is_connected(),
+            obstacle: self.obstacle,
+            needs_setup: self.needs_setup(),
+            preparing: self.preparing,
+            problem: self.problem,
+            shuffled: self.shuffled,
+            repeat: self.repeat,
+            volume: self.volume,
+            muted: self.muted,
+        }
     }
 
     /// Shows how loud the music is, if there may be any.

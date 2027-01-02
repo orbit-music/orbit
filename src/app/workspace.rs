@@ -1,8 +1,8 @@
 use std::time::Duration;
 
 use gpui_kit::{
-    Anchor, Animation, AnimationExt, App, Context, Div, Entity, FocusHandle, Pixels, SharedString,
-    Task, Window,
+    Anchor, Animation, AnimationExt, AnyElement, App, Context, Div, Entity, FocusHandle, Pixels,
+    SharedString, StyleRefinement, Task, Window,
     base::{Transition, transition},
     component::{ActiveTheme, Theme, WindowExt, h_flex, notification::Notification, v_flex},
     div,
@@ -24,8 +24,8 @@ use crate::{
     },
     lyrics::{CloseLyrics, LyricsScreen, ToggleLyrics},
     player::{
-        NextTrack, NowPlaying, Playback, PlayerBar, PreviousTrack, QUEUE_WIDTH, QueuePanel,
-        ToggleMute, TogglePlay, ToggleQueue, open_setup,
+        NextTrack, NowPlaying, PLAYER_BAR_HEIGHT, Playback, PlayerBar, PreviousTrack, QUEUE_WIDTH,
+        QueuePanel, SEEK_BAR_HEIGHT, ToggleMute, TogglePlay, ToggleQueue, open_setup,
     },
     search::{OpenSearch, SearchPage},
     settings::{self, OpenSettings, Section, StartPage, SwipeAction},
@@ -97,6 +97,8 @@ pub struct Workspace {
     playback: Entity<Playback>,
     player_bar: Entity<PlayerBar>,
     lyrics: Entity<LyricsScreen>,
+    /// Whether the lyrics cover the page, so that it is not painted.
+    covered: bool,
     queue: Entity<QueuePanel>,
     queue_open: bool,
     memory: Memory,
@@ -140,7 +142,21 @@ impl Workspace {
             StartPage::Search => Page::Search,
             StartPage::Library => Page::Library,
         };
-        cx.observe_in(&playback, window, |this, playback, window, cx| {
+        // Each part of the window keeps its picture until it changes. These show in many of them.
+        cx.observe_in(&library, window, |_, _, window, _| window.refresh())
+            .detach();
+        cx.observe_in(&account, window, |_, _, window, _| window.refresh())
+            .detach();
+        cx.observe_in(&history, window, |_, _, window, _| window.refresh())
+            .detach();
+        settings::observe_in_view(cx, |_, cx| cx.refresh_windows());
+        let mut situation = playback.read(cx).situation();
+        cx.observe_in(&playback, window, move |this, playback, window, cx| {
+            let now = playback.read(cx).situation();
+            if situation != now {
+                situation = now;
+                window.refresh();
+            }
             this.remember(cx);
             this.follow_songs(cx);
             let asks = playback.update(cx, |playback, _| playback.take_question());
@@ -267,6 +283,7 @@ impl Workspace {
             playback,
             player_bar,
             lyrics,
+            covered: false,
             queue,
             queue_open: false,
             memory,
@@ -484,14 +501,31 @@ impl Workspace {
     }
 
     /// `lyrics` and `queue` say how far those have come in, from 0 to 1.
-    fn render_app(&self, lyrics: f32, queue: f32) -> impl IntoElement + use<> {
+    fn render_app(
+        &mut self,
+        lyrics: f32,
+        queue: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let covered = lyrics == 1.;
+        // What the lyrics cover is not painted, so there is no picture to keep when it shows again.
+        let has_pictures = covered || !self.covered;
+        self.covered = covered;
+        let art = (self.page == Page::Home && !covered).then(|| {
+            let art = self.home_page.read(cx).art().clone();
+            div().absolute().inset_0().overflow_hidden().child(art)
+        });
+        let sidebar_width = self
+            .sidebar
+            .update(cx, |sidebar, cx| sidebar.slide(window, cx));
         let page = match (&self.page, &self.collection_page) {
-            (Page::Home, _) => self.home_page.clone().into_any_element(),
-            (Page::Library, _) => self.library_page.clone().into_any_element(),
-            (Page::Search, _) => self.search_page.clone().into_any_element(),
-            (Page::MyWeek, _) => self.week_page.clone().into_any_element(),
-            (Page::History, _) => self.history_page.clone().into_any_element(),
-            (Page::Collection(_), Some(page)) => page.clone().into_any_element(),
+            (Page::Home, _) => kept(&self.home_page, has_pictures),
+            (Page::Library, _) => kept(&self.library_page, has_pictures),
+            (Page::Search, _) => kept(&self.search_page, has_pictures),
+            (Page::MyWeek, _) => kept(&self.week_page, has_pictures),
+            (Page::History, _) => kept(&self.history_page, has_pictures),
+            (Page::Collection(_), Some(page)) => kept(page, has_pictures),
             // The settings are a popup, and a collection always has its page.
             (Page::Settings | Page::Collection(_), _) => div().into_any_element(),
         };
@@ -509,9 +543,22 @@ impl Workspace {
                         h_flex()
                             .size_full()
                             .items_stretch()
-                            .when(lyrics == 1., |this| this.invisible())
-                            .child(self.sidebar.clone())
-                            .child(div().flex_1().min_w_0().child(page))
+                            .when(covered, |this| this.invisible())
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .h_full()
+                                    .w(sidebar_width)
+                                    .child(kept(&self.sidebar, has_pictures)),
+                            )
+                            .child(
+                                div()
+                                    .relative()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .children(art)
+                                    .child(page),
+                            )
                             .when(queue > 0., |this| {
                                 this.child(
                                     div()
@@ -519,13 +566,31 @@ impl Workspace {
                                         .h_full()
                                         .w(QUEUE_WIDTH * queue)
                                         .overflow_hidden()
-                                        .child(self.queue.clone()),
+                                        .child(
+                                            div()
+                                                .h_full()
+                                                .w(QUEUE_WIDTH)
+                                                .child(kept(&self.queue, has_pictures)),
+                                        ),
                                 )
                             }),
                     )
                     .when(lyrics > 0., |this| this.child(self.render_lyrics(lyrics))),
             )
-            .child(self.player_bar.clone())
+            .child(
+                div()
+                    .flex_none()
+                    .w_full()
+                    .h(SEEK_BAR_HEIGHT)
+                    .child(kept(self.player_bar.read(cx).seek_bar(), true)),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .w_full()
+                    .h(PLAYER_BAR_HEIGHT)
+                    .child(kept(&self.player_bar, true)),
+            )
             .with_animation("app", Animation::new(FADE), |app, shown| app.opacity(shown))
     }
 
@@ -544,7 +609,7 @@ impl Workspace {
                     .size_full()
                     .top(relative(1. - shown))
                     .opacity((shown * 1.6).min(1.))
-                    .child(self.lyrics.clone()),
+                    .child(kept(&self.lyrics, true)),
             )
     }
 
@@ -553,6 +618,17 @@ impl Workspace {
             change(playback);
             cx.notify();
         });
+    }
+}
+
+/// A part of the window that fills its place. It is only drawn again once it says that it changed,
+/// so that whatever moves elsewhere costs little. Without `has_picture` it is drawn in any case.
+fn kept<V: Render>(view: &Entity<V>, has_picture: bool) -> AnyElement {
+    if has_picture {
+        let size = StyleRefinement::default().size_full();
+        view.clone().cached(size).into_any_element()
+    } else {
+        view.clone().into_any_element()
     }
 }
 
@@ -576,7 +652,7 @@ impl Render for Workspace {
         let dim = transition("dim", if has_popup { 1. } else { 0. }, fade, window, cx);
         self.with_commands(window_frame(cx), cx)
             .track_focus(&self.focus)
-            .child(self.render_app(lyrics, queue))
+            .child(self.render_app(lyrics, queue, window, cx))
             .when(dim > 0., |this| {
                 let dark = theme::dim(cx).opacity(dim);
                 this.child(div().absolute().inset_0().bg(dark))
