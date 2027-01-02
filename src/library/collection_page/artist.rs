@@ -54,9 +54,9 @@ enum Section {
 impl Section {
     fn title(self) -> &'static str {
         match self {
-            Section::Songs => "Popular songs",
-            Section::Albums => "Albums",
-            Section::Singles => "Singles and EPs",
+            Section::Songs => t!("Popular songs"),
+            Section::Albums => t!("Albums"),
+            Section::Singles => t!("Singles and EPs"),
         }
     }
 
@@ -204,7 +204,7 @@ impl CollectionPage {
         self.load_details(&songs, 0..songs.len(), cx);
         let rows = self.artist.arrange(songs.len());
         if rows.is_empty() {
-            return message("Nothing by this artist yet", cx).into_any_element();
+            return message(t!("Nothing by this artist yet"), cx).into_any_element();
         }
         self.artist.show(rows);
         let rows = list(
@@ -278,7 +278,7 @@ impl CollectionPage {
                     .child(h_flex().children(cards));
                 pulse("releases-loading", shapes).into_any_element()
             }
-            Row::Failed => message("Couldn't load the albums", cx)
+            Row::Failed => message(t!("Couldn't load the albums"), cx)
                 .h(px(120.))
                 .child(try_again(
                     cx.listener(|this, _, _, cx| this.load_releases(cx)),

@@ -67,5 +67,5 @@ pub fn say_with_undo(
 
 pub fn refuse(text: &'static str, error: &Error, cx: &mut Context<Library>) {
     log::error!("{text}: {error}");
-    say(format!("{text}. Try again."), cx);
+    say(t!("{problem}. Try again.", problem = text), cx);
 }

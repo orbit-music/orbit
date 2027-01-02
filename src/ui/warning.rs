@@ -55,7 +55,7 @@ impl Warning {
                 .shadow(dim_behind())
                 .entrance(DialogEntrance::FadeSlide)
                 .confirm()
-                .cancel_text("Cancel")
+                .cancel_text(t!("Cancel"))
                 .cancel_variant(ButtonVariant::Secondary)
                 .ok_text(self.action)
                 .ok_variant(if self.harmful {

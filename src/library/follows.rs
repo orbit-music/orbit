@@ -83,9 +83,9 @@ impl Library {
             return;
         }
         let text = if followed {
-            format!("Following “{}”", artist.name)
+            t!("Following “{name}”", name = artist.name)
         } else {
-            format!("Unfollowed “{}”", artist.name)
+            t!("Unfollowed “{name}”", name = artist.name)
         };
         let (this, known) = (cx.entity(), artist.clone());
         say_with_undo(text, cx, move |cx| {
@@ -104,7 +104,7 @@ impl Library {
         }
         if local::keeps_library(cx) {
             if let Err(error) = local::change(cx, |local| local.follow(artist, followed)) {
-                return refuse("Couldn't save that", &error, cx);
+                return refuse(t!("Couldn't save that"), &error, cx);
             }
             self.follows.uris.show(uri, followed);
         } else if self.follows.uris.change(uri, followed) {
@@ -138,9 +138,9 @@ impl Library {
                     this.follows.uris.undo(&artist);
                     this.stop_effect(&artist);
                     let text = if followed {
-                        "Couldn't follow the artist"
+                        t!("Couldn't follow the artist")
                     } else {
-                        "Couldn't unfollow the artist"
+                        t!("Couldn't unfollow the artist")
                     };
                     refuse(text, &error, cx);
                     this.show_follows(cx);

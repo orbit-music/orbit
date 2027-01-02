@@ -50,8 +50,8 @@ pub fn open(subject: Subject, library: Entity<Library>, window: &mut Window, cx:
         return;
     }
     let title = match subject {
-        Subject::New(_) => "New playlist",
-        Subject::Known(_) => "Edit playlist",
+        Subject::New(_) => t!("New playlist"),
+        Subject::Known(_) => t!("Edit playlist"),
     };
     let popup = cx.new(|cx| Popup::new(subject, library, window, cx));
     let unfocused = Cell::new(true);
@@ -97,7 +97,7 @@ impl Popup {
     ) -> Self {
         let name = cx.new(|cx| {
             let name = InputState::new(window, cx)
-                .placeholder("Name")
+                .placeholder(t!("Name"))
                 .validate(|name, _| name.chars().count() <= MAX_LENGTH);
             match &subject {
                 Subject::New(_) => name,
@@ -230,7 +230,7 @@ impl Popup {
         };
         let ring = theme.ring;
         Pressable::new("cover")
-            .accessibility_label("Choose a cover")
+            .accessibility_label(t!("Choose a cover"))
             .flex_none()
             .size(COVER_SIZE)
             .rounded(radius)
@@ -255,9 +255,9 @@ impl Popup {
         let theme = cx.theme();
         let has_cover = self.has_cover(cx);
         let choose = if has_cover {
-            "Change cover"
+            t!("Change cover")
         } else {
-            "Choose a cover"
+            t!("Choose a cover")
         };
         let buttons = h_flex()
             .gap_2()
@@ -271,7 +271,7 @@ impl Popup {
                 this.child(
                     Button::new("remove-cover")
                         .ghost()
-                        .label("Remove")
+                        .label(t!("Remove"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.cover = match this.subject {
                                 Subject::New(_) => CoverChange::None,
@@ -282,8 +282,8 @@ impl Popup {
                 )
             });
         let action = match self.subject {
-            Subject::New(_) => "Create",
-            Subject::Known(_) => "Save",
+            Subject::New(_) => t!("Create"),
+            Subject::Known(_) => t!("Save"),
         };
         v_flex()
             .gap_5()
@@ -295,7 +295,7 @@ impl Popup {
                         .gap_3()
                         .child(
                             Input::new(&self.name)
-                                .aria_label("Name")
+                                .aria_label(t!("Name"))
                                 .focus_bordered(false),
                         )
                         .child(buttons),
@@ -312,7 +312,7 @@ impl Popup {
                     .child(
                         Button::new("cancel")
                             .secondary()
-                            .label("Cancel")
+                            .label(t!("Cancel"))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(self.confirm_button(action, self.chosen_name(cx).is_some(), cx)),
@@ -329,7 +329,7 @@ impl Popup {
                 div()
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
-                    .child("Drag to move, scroll to zoom."),
+                    .child(t!("Drag to move, scroll to zoom.")),
             )
             .child(
                 h_flex()
@@ -339,13 +339,13 @@ impl Popup {
                     .child(
                         Button::new("back")
                             .secondary()
-                            .label("Back")
+                            .label(t!("Back"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.cropper = None;
                                 cx.notify();
                             })),
                     )
-                    .child(self.confirm_button("Use", true, cx)),
+                    .child(self.confirm_button(t!("Use"), true, cx)),
             )
             .into_any_element()
     }

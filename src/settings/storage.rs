@@ -8,7 +8,10 @@ use gpui_kit::{
     px, relative,
 };
 
-use crate::theme::{self, Gradient};
+use crate::{
+    language::Language,
+    theme::{self, Gradient},
+};
 
 const BAR_HEIGHT: Pixels = px(8.);
 const GIGABYTE: u64 = 1024 * 1024 * 1024;
@@ -76,9 +79,9 @@ pub fn storage_bar(usage: Usage, shares: [f32; 2], cx: &App) -> Div {
         h_flex()
             .gap_4()
             .text_xs()
-            .child(entry("Liked songs", usage.liked, liked))
-            .child(entry("Other songs", usage.other, other))
-            .child(entry("Free", usage.free(), free)),
+            .child(entry(t!("Liked songs"), usage.liked, liked))
+            .child(entry(t!("Other songs"), usage.other, other))
+            .child(entry(t!("Free"), usage.free(), free)),
     )
 }
 
@@ -96,7 +99,11 @@ pub fn size(bytes: u64) -> String {
         return format!("{} MB", megabytes.ceil());
     }
     let gigabytes = format!("{:.1}", megabytes / 1024.);
-    format!("{} GB", gigabytes.trim_end_matches(".0"))
+    let gigabytes = gigabytes.trim_end_matches(".0");
+    match Language::current() {
+        Language::English => format!("{gigabytes} GB"),
+        _ => format!("{} GB", gigabytes.replace('.', ",")),
+    }
 }
 
 #[cfg(test)]

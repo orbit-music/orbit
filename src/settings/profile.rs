@@ -28,7 +28,7 @@ use crate::{
 const PICTURE_SIZE: Pixels = px(88.);
 /// As in Spotify's own apps.
 const MAX_NAME_LENGTH: usize = 32;
-pub const NOT_SAVED: &str = "Couldn't save the change. Try again later.";
+pub const NOT_SAVED: &str = text!("Couldn't save the change. Try again later.");
 
 pub struct Profile {
     account: Entity<Account>,
@@ -48,7 +48,7 @@ impl Profile {
     pub fn new(account: Entity<Account>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let name = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Name")
+                .placeholder(t!("Name"))
                 .validate(|name, _| name.chars().count() <= MAX_NAME_LENGTH)
         });
         cx.subscribe(&name, |this, _, event, cx| {
@@ -140,7 +140,7 @@ impl Profile {
             return;
         }
         if name.as_ref().is_some_and(|name| name.is_empty()) {
-            self.fail("Enter a name.", cx);
+            self.fail(t!("Enter a name."), cx);
             return;
         }
         self.saving = true;
@@ -197,14 +197,14 @@ impl Profile {
         let changed = removing || self.new_name(cx).is_some();
         let note = if changed {
             if local::is_chosen(cx) {
-                "Only you will see this, on this computer."
+                t!("Only you will see this, on this computer.")
             } else {
-                "Everyone on Spotify will see this."
+                t!("Everyone on Spotify will see this.")
             }
         } else if user.premium {
-            "Spotify Premium"
+            t!("Spotify Premium")
         } else {
-            "Spotify Free"
+            t!("Spotify Free")
         };
         let buttons = if changed {
             self.save_or_cancel(cx)
@@ -221,7 +221,7 @@ impl Profile {
                     .gap_2()
                     .child(
                         Input::new(&self.name)
-                            .aria_label("Name")
+                            .aria_label(t!("Name"))
                             .prefix(div().text_color(cx.theme().muted_foreground).child("@"))
                             .disabled(self.saving)
                             .focus_bordered(false)
@@ -233,30 +233,30 @@ impl Profile {
                     .child(h_flex().mt_1().gap_2().children(buttons)),
             );
         let account = self.account.clone();
-        let sign_out =
-            Button::new("sign-out")
-                .danger()
-                .label("Sign out")
-                .on_click(move |_, window, cx| {
-                    let account = account.clone();
-                    Warning {
-                        title: "Sign out of Spotify?".into(),
-                        detail:
-                            "The music stops, and you'll need to sign in again to see your library."
-                                .into(),
-                        action: "Sign out",
-                        harmful: true,
-                    }
-                    .open(window, cx, move |window, cx| {
-                        Self::sign_out(&account, window, cx);
-                    });
+        let sign_out = Button::new("sign-out")
+            .danger()
+            .label(t!("Sign out"))
+            .on_click(move |_, window, cx| {
+                let account = account.clone();
+                Warning {
+                    title: t!("Sign out of Spotify?").into(),
+                    detail: t!(
+                        "The music stops, and you'll need to sign in again to see your library."
+                    )
+                    .into(),
+                    action: t!("Sign out"),
+                    harmful: true,
+                }
+                .open(window, cx, move |window, cx| {
+                    Self::sign_out(&account, window, cx);
                 });
+            });
         v_flex()
             .gap_8()
             .child(person)
             .child(Group::untitled().child(row(
-                "Sign out",
-                "Forgets your login on this computer",
+                t!("Sign out"),
+                t!("Forgets your login on this computer"),
                 sign_out,
                 cx,
             )))
@@ -270,19 +270,24 @@ impl Profile {
             .child(
                 Button::new("reopen-page")
                     .secondary()
-                    .label("Open again")
+                    .label(t!("Open again"))
                     .on_click(cx.listener(|this, _, _, cx| this.account.read(cx).reopen_page(cx))),
             )
             .child(
                 Button::new("cancel-sign-in")
                     .secondary()
-                    .label("Cancel")
+                    .label(t!("Cancel"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         Self::sign_out(&this.account, window, cx);
                     })),
             );
         Group::untitled()
-            .child(row("Signing in…", "Finish in your browser", buttons, cx))
+            .child(row(
+                t!("Signing in…"),
+                t!("Finish in your browser"),
+                buttons,
+                cx,
+            ))
             .into_any_element()
     }
 
@@ -296,7 +301,11 @@ impl Profile {
         vec![
             Button::new("save")
                 .primary()
-                .label(if self.saving { "Saving…" } else { "Save" })
+                .label(if self.saving {
+                    t!("Saving…")
+                } else {
+                    t!("Save")
+                })
                 .when(self.saving, |this| {
                     let color = cx.theme().primary_foreground;
                     this.icon(loading_ring("saving", color, cx)).loading(true)
@@ -304,7 +313,7 @@ impl Profile {
                 .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
             Button::new("cancel")
                 .ghost()
-                .label("Cancel")
+                .label(t!("Cancel"))
                 .disabled(self.saving)
                 .on_click(cx.listener(|this, _, window, cx| this.cancel(window, cx))),
         ]
@@ -314,14 +323,14 @@ impl Profile {
         let mut buttons = vec![
             Button::new("choose-picture")
                 .secondary()
-                .label("Change picture")
+                .label(t!("Change picture"))
                 .on_click(cx.listener(|this, _, window, cx| this.choose_picture(window, cx))),
         ];
         if user.picture.is_some() {
             buttons.push(
                 Button::new("remove-picture")
                     .ghost()
-                    .label("Remove")
+                    .label(t!("Remove"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.set_removing(true, cx);
                     })),
@@ -341,7 +350,7 @@ impl Render for Profile {
                 .px(px(4.))
                 .text_sm()
                 .text_color(cx.theme().muted_foreground)
-                .child("Sign in with Spotify to change your profile.")
+                .child(t!("Sign in with Spotify to change your profile."))
                 .into_any_element(),
         };
         div().track_focus(&self.focus).child(contents)

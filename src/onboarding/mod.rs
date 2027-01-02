@@ -173,8 +173,8 @@ impl Render for Onboarding {
 
 impl Onboarding {
     fn render_sign_in(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let skip = quiet_button("skip", "Skip for now", cx);
-        let cancel = quiet_button("cancel", "Cancel", cx);
+        let skip = quiet_button("skip", t!("Skip for now"), cx);
+        let cancel = quiet_button("cancel", t!("Cancel"), cx);
         let sign_in = |label: &'static str| {
             wide_button("sign-in")
                 .primary()
@@ -187,22 +187,22 @@ impl Onboarding {
         let (title, detail, main, other): (_, SharedString, _, _) =
             match self.account.read(cx).status() {
                 Status::SigningIn { .. } => (
-                    "Finish in your browser",
-                    "Agree on Spotify's page, then come back here.".into(),
+                    t!("Finish in your browser"),
+                    t!("Agree on Spotify's page, then come back here.").into(),
                     wide_button("reopen")
                         .secondary()
-                        .label("Open Spotify again")
+                        .label(t!("Open Spotify again"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.account.read(cx).reopen_page(cx);
                         })),
                     cancel.on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
                 ),
                 Status::Loading | Status::Connecting | Status::SignedIn(_) => (
-                    "Signing you in",
-                    "This only takes a moment.".into(),
+                    t!("Signing you in"),
+                    t!("This only takes a moment.").into(),
                     wide_button("connecting")
                         .secondary()
-                        .label("Connecting…")
+                        .label(t!("Connecting…"))
                         .icon(loading_ring("connecting-ring", cx.theme().foreground, cx))
                         .loading(true),
                     cancel.on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
@@ -210,9 +210,9 @@ impl Onboarding {
                 Status::Unavailable => {
                     failed = true;
                     (
-                        "Can't reach Spotify",
-                        "Check your internet connection and try again.".into(),
-                        sign_in("Try again")
+                        t!("Can't reach Spotify"),
+                        t!("Check your internet connection and try again.").into(),
+                        sign_in(t!("Try again"))
                             .on_click(cx.listener(|this, _, _, cx| this.sign_in(cx))),
                         skip.on_click(cx.listener(|this, _, _, cx| this.skip(cx))),
                     )
@@ -220,12 +220,12 @@ impl Onboarding {
                 Status::SignedOut { problem } => {
                     failed = problem.is_some();
                     (
-                        "Welcome to Orbit Music",
+                        t!("Welcome to Orbit Music"),
                         match problem {
                             Some(problem) => format!("{problem}.").into(),
-                            None => "Sign in with Spotify to get started.".into(),
+                            None => t!("Sign in with Spotify to get started.").into(),
                         },
-                        sign_in("Continue with Spotify")
+                        sign_in(t!("Continue with Spotify"))
                             .on_click(cx.listener(|this, _, _, cx| this.sign_in(cx))),
                         skip.on_click(cx.listener(|this, _, _, cx| this.skip(cx))),
                     )
@@ -279,6 +279,7 @@ fn heading(
         .relative()
         .w_full()
         .items_center()
+        .text_center()
         .gap_2()
         .child(
             div()

@@ -48,15 +48,15 @@ pub(super) fn past(cx: &App) -> Group {
     let search = past.and_then(|past| past.search.upgrade());
     let plays = (history.as_ref()).map_or(0, |history| history.read(cx).plays().len());
     let searches = (search.as_ref()).map_or(0, |search| search.read(cx).recent_count());
-    Group::new("Only on this computer")
+    Group::new(t!("Only on this computer"))
         .child(row(
-            "Listening history",
+            t!("Listening history"),
             match plays {
-                0 => "The songs you play show up in History and My Week".to_owned(),
-                1 => "1 play, for History and My Week".to_owned(),
-                count => format!("{count} plays, for History and My Week"),
+                0 => t!("The songs you play show up in History and My Week").to_owned(),
+                1 => t!("1 play, for History and My Week").to_owned(),
+                count => t!("{count} plays, for History and My Week", count),
             },
-            clear("clear-plays", "Clear the listening history", plays, {
+            clear("clear-plays", t!("Clear the listening history"), plays, {
                 move |_, window, cx| {
                     if let Some(history) = &history {
                         History::ask_to_clear(history, window, cx);
@@ -66,19 +66,24 @@ pub(super) fn past(cx: &App) -> Group {
             cx,
         ))
         .child(row(
-            "Recent searches",
+            t!("Recent searches"),
             match searches {
-                0 => "Your latest searches show up below the search bar".to_owned(),
-                1 => "1 search, shown below the search bar".to_owned(),
-                count => format!("{count} searches, shown below the search bar"),
+                0 => t!("Your latest searches show up below the search bar").to_owned(),
+                1 => t!("1 search, shown below the search bar").to_owned(),
+                count => t!("{count} searches, shown below the search bar", count),
             },
-            clear("clear-searches", "Clear the recent searches", searches, {
-                move |_, window, cx| {
-                    if let Some(search) = &search {
-                        SearchPage::ask_to_clear_recent(search, window, cx);
+            clear(
+                "clear-searches",
+                t!("Clear the recent searches"),
+                searches,
+                {
+                    move |_, window, cx| {
+                        if let Some(search) = &search {
+                            SearchPage::ask_to_clear_recent(search, window, cx);
+                        }
                     }
-                }
-            }),
+                },
+            ),
             cx,
         ))
 }
@@ -91,7 +96,7 @@ fn clear(
 ) -> Button {
     Button::new(id)
         .danger()
-        .label("Clear")
+        .label(t!("Clear"))
         .accessibility_label(label)
         .disabled(count == 0)
         .on_click(on_click)

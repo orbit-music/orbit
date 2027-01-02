@@ -141,9 +141,9 @@ impl History {
     pub fn ask_to_clear(this: &Entity<Self>, window: &mut Window, cx: &mut App) {
         let this = this.clone();
         Warning {
-            title: "Clear your listening history?".into(),
-            detail: "History and My Week start over. Your songs and playlists stay.".into(),
-            action: "Clear",
+            title: t!("Clear your listening history?").into(),
+            detail: t!("History and My Week start over. Your songs and playlists stay.").into(),
+            action: t!("Clear"),
             harmful: true,
         }
         .open(window, cx, move |_, cx| this.update(cx, Self::clear));
@@ -164,7 +164,7 @@ impl History {
         cx.notify();
         let this = cx.weak_entity();
         self.library.update(cx, |_, cx| {
-            say_with_undo("Cleared your history", cx, move |cx| {
+            say_with_undo(t!("Cleared your history"), cx, move |cx| {
                 let _ = this.update(cx, |this, cx| {
                     this.plays.restore(&username, cleared);
                     this.save(cx);

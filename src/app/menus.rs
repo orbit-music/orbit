@@ -29,34 +29,39 @@ pub fn init(cx: &mut App) {
         });
     });
     cx.on_action(|_: &CloseWindow, cx| windows::close(cx));
+    set_menus(cx);
+}
+
+/// Call again after the language changed.
+pub fn set_menus(cx: &mut App) {
     cx.set_menus([
         Menu::new(NAME).items([
-            MenuItem::action("Settings…", settings::OpenSettings),
+            MenuItem::action(t!("Settings…"), settings::OpenSettings),
             MenuItem::separator(),
-            MenuItem::action(format!("Hide {NAME}"), Hide),
-            MenuItem::action("Hide Others", HideOthers),
-            MenuItem::action("Show All", ShowAll),
+            MenuItem::action(t!("Hide {name}", name = NAME), Hide),
+            MenuItem::action(t!("Hide Others"), HideOthers),
+            MenuItem::action(t!("Show All"), ShowAll),
             MenuItem::separator(),
-            MenuItem::action(format!("Quit {NAME}"), Quit),
+            MenuItem::action(t!("Quit {name}", name = NAME), Quit),
         ]),
-        Menu::new("File").items([
-            MenuItem::action("New Playlist…", library::NewPlaylist),
+        Menu::new(t!("File")).items([
+            MenuItem::action(t!("New Playlist…"), library::NewPlaylist),
             MenuItem::separator(),
-            MenuItem::action("Close Window", CloseWindow),
+            MenuItem::action(t!("Close Window"), CloseWindow),
         ]),
-        Menu::new("Playback").items([
-            MenuItem::action("Play/Pause", player::TogglePlay),
-            MenuItem::action("Next", player::NextTrack),
-            MenuItem::action("Previous", player::PreviousTrack),
+        Menu::new(t!("Playback")).items([
+            MenuItem::action(t!("Play/Pause"), player::TogglePlay),
+            MenuItem::action(t!("Next"), player::NextTrack),
+            MenuItem::action(t!("Previous"), player::PreviousTrack),
             MenuItem::separator(),
-            MenuItem::action("Mute/Unmute", player::ToggleMute),
+            MenuItem::action(t!("Mute/Unmute"), player::ToggleMute),
         ]),
-        Menu::new("View").items([
-            MenuItem::action("Search", search::OpenSearch),
-            MenuItem::action("Show/Hide Lyrics", lyrics::ToggleLyrics),
-            MenuItem::action("Show/Hide Queue", player::ToggleQueue),
-            MenuItem::action("Show/Hide Sidebar Labels", sidebar::ToggleSidebar),
+        Menu::new(t!("View")).items([
+            MenuItem::action(t!("Search"), search::OpenSearch),
+            MenuItem::action(t!("Show/Hide Lyrics"), lyrics::ToggleLyrics),
+            MenuItem::action(t!("Show/Hide Queue"), player::ToggleQueue),
+            MenuItem::action(t!("Show/Hide Sidebar Labels"), sidebar::ToggleSidebar),
         ]),
-        Menu::new("Window").items([MenuItem::action("Minimize", Minimize)]),
+        Menu::new(t!("Window")).items([MenuItem::action(t!("Minimize"), Minimize)]),
     ]);
 }

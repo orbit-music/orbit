@@ -145,7 +145,7 @@ impl Render for Cropper {
             .child(
                 div().w(VIEW_SIZE).child(
                     Slider::new(&self.zoom)
-                        .accessibility_label("Zoom")
+                        .accessibility_label(t!("Zoom"))
                         .disabled(self.framing.max_zoom() <= 1.),
                 ),
             )

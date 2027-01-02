@@ -66,10 +66,13 @@ fn remaining(done: u64, total: u64, elapsed: f32) -> f32 {
 /// Rounded, as a number that jumps around says less.
 fn in_words(seconds: f32) -> String {
     match seconds.ceil() as u32 {
-        0..=5 => "A few seconds left".into(),
-        seconds @ 6..=55 => format!("About {} seconds left", seconds.next_multiple_of(5)),
-        56..=90 => "About a minute left".into(),
-        seconds => format!("About {} minutes left", (seconds + 30) / 60),
+        0..=5 => t!("A few seconds left").into(),
+        seconds @ 6..=55 => t!(
+            "About {count} seconds left",
+            count = seconds.next_multiple_of(5)
+        ),
+        56..=90 => t!("About a minute left").into(),
+        seconds => t!("About {count} minutes left", count = (seconds + 30) / 60),
     }
 }
 
@@ -128,9 +131,9 @@ impl Account {
                     return;
                 }
                 let text = if has_failed {
-                    "The download didn't work. Press play to try again."
+                    t!("The download didn't work. Press play to try again.")
                 } else {
-                    "Ready to play"
+                    t!("Ready to play")
                 };
                 this.library.update(cx, |_, cx| say(text, cx));
             });
@@ -187,8 +190,8 @@ impl Account {
 fn failed(problem: Problem) -> Setup {
     log::error!("Could not set up yt-dlp: {problem}");
     Setup::Failed(match problem {
-        Problem::Download(_) => "Check your internet connection and try again",
-        Problem::Other(_) => "It could not be set up on this computer",
+        Problem::Download(_) => t!("Check your internet connection and try again"),
+        Problem::Other(_) => t!("It could not be set up on this computer"),
     })
 }
 

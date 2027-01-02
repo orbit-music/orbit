@@ -28,8 +28,8 @@ const WIDTH: Pixels = px(440.);
 const HEIGHT: Pixels = px(216.);
 /// With two of them and a note, a step is as tall as the themes.
 const CHOICE_HEIGHT: Pixels = px(70.);
-const BUTTON_WIDTH: Pixels = px(130.);
-const QUIET_WIDTH: Pixels = px(56.);
+const BUTTON_WIDTH: Pixels = px(120.);
+const QUIET_WIDTH: Pixels = px(66.);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Step {
@@ -64,10 +64,10 @@ impl Step {
 
     fn title(self) -> &'static str {
         match self {
-            Self::Music => "How your music plays",
-            Self::Theme => "Make it yours",
-            Self::Library => "Your Spotify library",
-            Self::Saving => "Where your changes go",
+            Self::Music => t!("How your music plays"),
+            Self::Theme => t!("Make it yours"),
+            Self::Library => t!("Your Spotify library"),
+            Self::Saving => t!("Where your changes go"),
         }
     }
 }
@@ -77,19 +77,19 @@ impl Onboarding {
         let (detail, content) = match step {
             Step::Music => (
                 if self.premium {
-                    "Choose where the sound comes from."
+                    t!("Choose where the sound comes from.")
                 } else {
-                    "Without Premium, the sound comes from YouTube."
+                    t!("Without Premium, the sound comes from YouTube.")
                 },
                 self.render_music(cx),
             ),
             Step::Theme => (
-                "Pick the colors you like.",
+                t!("Pick the colors you like."),
                 div().child(app_themes(settings::get(cx), cx)),
             ),
-            Step::Library => ("Bring it along, or start empty.", render_library(cx)),
+            Step::Library => (t!("Bring it along, or start empty."), render_library(cx)),
             Step::Saving => (
-                "For likes, follows, playlists, and your profile.",
+                t!("For likes, follows, playlists, and your profile."),
                 render_saving(cx),
             ),
         };
@@ -105,8 +105,9 @@ impl Onboarding {
         let side = || h_flex().w(QUIET_WIDTH + px(8.) + BUTTON_WIDTH);
         let synced = settings::get(cx).sync_library;
         let back = step.previous(synced).map(|_| {
-            quiet_button("back", "Back", cx)
-                .w(QUIET_WIDTH)
+            quiet_button("back", t!("Back"), cx)
+                .w_auto()
+                .px(px(12.))
                 // The label lines up with what is above.
                 .ml(-px(12.))
                 .on_click(cx.listener(|this, _, _, cx| this.go_back(cx)))
@@ -116,13 +117,15 @@ impl Onboarding {
         let download = match account.setup() {
             _ if step != Step::Music || !account.needs_setup(cx) => None,
             _ if youtube::megabytes().is_none() => None,
-            Setup::Idle => Some("Download"),
-            Setup::Failed(_) => Some("Try again"),
+            Setup::Idle => Some(t!("Download")),
+            Setup::Failed(_) => Some(t!("Try again")),
             Setup::Running(_) => None,
         };
         let later = download.map(|_| {
-            quiet_button("later", "Later", cx)
+            quiet_button("later", t!("Later"), cx)
                 .w(QUIET_WIDTH)
+                // The longest translation just fits.
+                .px_0()
                 .on_click(cx.listener(|this, _, _, cx| this.go_on(cx)))
         });
         let go_on = Button::new("go-on")
@@ -131,8 +134,8 @@ impl Onboarding {
             .h(px(36.))
             .label(match (download, step.next(synced)) {
                 (Some(download), _) => download,
-                (None, Some(_)) => "Continue",
-                (None, None) => "Start listening",
+                (None, Some(_)) => t!("Continue"),
+                (None, None) => t!("Start listening"),
             })
             .on_click(cx.listener(move |this, _, _, cx| {
                 if download.is_some() {
@@ -200,11 +203,11 @@ impl Onboarding {
             })
         };
         let spotify = if self.premium {
-            "Straight from Spotify, in the best quality"
+            t!("Straight from Spotify, in the best quality")
         } else {
-            "Needs a Premium account"
+            t!("Needs a Premium account")
         };
-        let youtube = "The same songs, without Premium";
+        let youtube = t!("The same songs, without Premium");
         with_note(
             [
                 option(MusicSource::Spotify, spotify, self.premium),
@@ -226,20 +229,20 @@ impl Onboarding {
                     .into_any_element();
             }
             Some(Obstacle::NeedsPremium) => (
-                "Choose YouTube to hear something",
-                "Spotify only plays with a Premium account",
+                t!("Choose YouTube to hear something"),
+                t!("Spotify only plays with a Premium account"),
             ),
             None if matches!(account.status(), Status::Unavailable) => (
-                "Can't reach Spotify",
-                "Check your internet connection. Orbit keeps trying",
+                t!("Can't reach Spotify"),
+                t!("Check your internet connection. Orbit keeps trying"),
             ),
-            None if !connected => ("Connecting…", "This only takes a moment"),
+            None if !connected => (t!("Connecting…"), t!("This only takes a moment")),
             None => {
                 let check = Icon::new(Glyph::Check).size(px(18.));
                 // Below the one that marks the choice.
                 let check = div().pr(px(18.)).child(check);
-                let detail = "You can change this in the settings under Playback";
-                return row("Ready to play", detail, check, cx).into_any_element();
+                let detail = t!("You can change this in the settings under Playback");
+                return row(t!("Ready to play"), detail, check, cx).into_any_element();
             }
         };
         row(title, detail, div(), cx).into_any_element()
@@ -266,21 +269,21 @@ fn render_library(cx: &App) -> Div {
     with_note(
         [
             option(
-                "Load my library",
-                "Your playlists, likes, albums, and artists",
+                t!("Load my library"),
+                t!("Your playlists, likes, albums, and artists"),
                 (spotify.glyph, rgb(spotify.color).into()),
                 true,
             ),
             option(
-                "Start empty",
-                "What you add stays in Orbit",
+                t!("Start empty"),
+                t!("What you add stays in Orbit"),
                 (Glyph::Laptop, theme.foreground),
                 false,
             ),
         ],
         row(
-            "Not sure yet?",
-            "You can change this in the settings under General",
+            t!("Not sure yet?"),
+            t!("You can change this in the settings under General"),
             div(),
             cx,
         ),
@@ -299,21 +302,21 @@ fn render_saving(cx: &App) -> Div {
     with_note(
         [
             option(
-                "Save to Spotify",
-                "They show up on all your devices",
+                t!("Save to Spotify"),
+                t!("They show up on all your devices"),
                 (spotify.glyph, rgb(spotify.color).into()),
                 true,
             ),
             option(
-                "Only in Orbit",
-                "They stay on this computer until you send them",
+                t!("Only in Orbit"),
+                t!("They stay on this computer until you send them"),
                 (Glyph::Laptop, theme.foreground),
                 false,
             ),
         ],
         row(
-            "Not sure yet?",
-            "You can change this in the settings under Privacy",
+            t!("Not sure yet?"),
+            t!("You can change this in the settings under Privacy"),
             div(),
             cx,
         ),

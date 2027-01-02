@@ -3,7 +3,7 @@
 use gpui_kit::{App, AppContext, Global, SharedString, font, px};
 
 /// Stands for the font the system itself uses.
-pub const SYSTEM: &str = "System default";
+pub const SYSTEM: &str = text!("System default");
 
 /// What GPUI calls that font.
 const SYSTEM_FAMILY: &str = ".SystemUIFont";

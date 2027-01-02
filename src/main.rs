@@ -7,11 +7,16 @@
 //! screen for singing along, with words from Spotify, [`lrclib`] or [`amll`]. [`app`] starts everything and
 //! composes the window, [`theme`] colors it, [`ui`] holds the visual pieces more than one feature
 //! uses, [`history`] knows what was played, [`config`] keeps files, [`logging`] writes down problems,
-//! [`releases`] downloads programs from GitHub, [`update`] replaces the app with a newer version, and [`local`] has what the person
+//! [`language`] has the
+//! texts in other languages, [`releases`] downloads programs from GitHub, [`update`] replaces the app with a newer version, and [`local`] has what the person
 //! does not want to save on Spotify.
 
 // A finished app on Windows opens no console next to its window.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+// First, because its macros are used everywhere.
+#[macro_use]
+mod language;
 
 mod account;
 mod amll;

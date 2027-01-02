@@ -16,11 +16,11 @@ use gpui_kit::QuitMode;
 
 pub use keymap::WORKSPACE;
 pub use memory::Memory;
-pub use menus::Quit;
+pub use menus::{Quit, set_menus};
 
 use self::{assets::Assets, images::ImageClient};
 
-use crate::{settings, theme};
+use crate::{language, settings, theme};
 
 /// Tells the system which windows and icon belong together. Also in `assets/linux`.
 const ID: &str = "com.krixiup.orbit-music";
@@ -35,6 +35,7 @@ pub fn run() {
         gpui_kit::init(cx);
         cx.set_http_client(Arc::new(ImageClient));
         settings::init(cx);
+        language::init(cx);
         theme::init(cx);
         keymap::init(cx);
         menus::init(cx);

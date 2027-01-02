@@ -54,22 +54,21 @@ const SETTLE: Duration = Duration::from_millis(500);
 /// Says what swiping a song does, if it does anything.
 fn swipe_tip(cx: &App) -> Option<String> {
     let settings = settings::get(cx);
-    let (side, action) = [
-        ("right", settings.swipe_right),
-        ("left", settings.swipe_left),
-    ]
-    .into_iter()
-    .find(|(_, action)| *action != SwipeAction::Nothing)?;
+    let is_set = |action: &SwipeAction| *action != SwipeAction::Nothing;
+    let right = Some(settings.swipe_right).filter(is_set);
+    let action = right.or(Some(settings.swipe_left).filter(is_set))?;
     let what = match action {
-        SwipeAction::Queue => "add it to the queue",
-        SwipeAction::PlayNext => "play it next",
-        SwipeAction::Like => "like it",
-        SwipeAction::AddToPlaylist => "add it to a playlist",
+        SwipeAction::Queue => t!("add it to the queue"),
+        SwipeAction::PlayNext => t!("play it next"),
+        SwipeAction::Like => t!("like it"),
+        SwipeAction::AddToPlaylist => t!("add it to a playlist"),
         SwipeAction::Nothing => return None,
     };
-    Some(format!(
-        "Swipe a song to the {side} with two fingers to {what}"
-    ))
+    Some(if right.is_some() {
+        t!("Swipe a song to the right with two fingers to {what}", what)
+    } else {
+        t!("Swipe a song to the left with two fingers to {what}", what)
+    })
 }
 
 /// The window's root view: sidebar and page side by side, with the player below.
@@ -222,7 +221,7 @@ impl Workspace {
                 Some(undo) => note
                     .content(move |_, _, cx| {
                         let undo = undo.clone();
-                        let button = icon_button("undo", Glyph::Undo, "Undo", cx)
+                        let button = icon_button("undo", Glyph::Undo, t!("Undo"), cx)
                             .size(px(28.))
                             // The icon is as far from the edge as the text, and the message as
                             // tall as one without a button.
@@ -316,7 +315,12 @@ impl Workspace {
         }
         let is_first = self.heard.replace(uri).is_none();
         if !is_first && !self.lyrics.read(cx).is_open() {
-            let text = |_: &App| Some(format!("Press {} to see the lyrics", keymap::lyrics()));
+            let text = |_: &App| {
+                Some(t!(
+                    "Press {keys} to see the lyrics",
+                    keys = keymap::lyrics()
+                ))
+            };
             self.tip(|tips| &mut tips.lyrics, text, cx);
         }
     }

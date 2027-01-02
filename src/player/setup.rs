@@ -20,6 +20,7 @@ use gpui_kit::{
 use super::Playback;
 use crate::{
     account::{Account, Setup},
+    language::translate,
     releases::Progress,
     settings::row,
     ui::progress_ring,
@@ -34,8 +35,8 @@ const BAR_HEIGHT: Pixels = px(6.);
 const LINE: Pixels = px(22.65);
 const INSTALL_PAGE: &str = "https://github.com/yt-dlp/yt-dlp/wiki/Installation";
 
-const RUNNING: &str = "Getting ready to play";
-const FAILED: &str = "The download didn't work";
+const RUNNING: &str = text!("Getting ready to play");
+const FAILED: &str = text!("The download didn't work");
 
 /// One row: what is needed, or how far it is.
 #[derive(IntoElement)]
@@ -64,26 +65,36 @@ impl RenderOnce for SetupPanel {
         let Some(megabytes) = youtube::megabytes() else {
             let button = Button::new("how-to-install")
                 .primary()
-                .label("Show me how")
+                .label(t!("Show me how"))
                 .on_click(|_, _, cx| cx.open_url(INSTALL_PAGE));
-            let detail = "Install yt-dlp, then open Orbit again";
-            return row("One more program is needed", detail, button, cx).into_any_element();
+            let detail = t!("Install yt-dlp, then open Orbit again");
+            return row(t!("One more program is needed"), detail, button, cx).into_any_element();
         };
         let account = self.account.clone();
         let (title, detail, action) = match self.account.read(cx).setup() {
             Setup::Running(download) => {
                 let button = Button::new("cancel-setup")
                     .secondary()
-                    .label("Cancel")
+                    .label(t!("Cancel"))
                     .on_click(move |_, _, cx| account.update(cx, Account::cancel_setup));
                 let (progress, left) = (download.progress(), download.time_left());
                 return running_row(progress, left, button, cx).into_any_element();
             }
-            Setup::Failed(problem) => (FAILED, SharedString::from(*problem), "Try again"),
+            Setup::Failed(problem) => (
+                translate(FAILED),
+                SharedString::from(*problem),
+                t!("Try again"),
+            ),
             Setup::Idle => {
-                let detail =
-                    format!("yt-dlp, a free program, {megabytes} MB. You only do this once");
-                ("One download is needed to play", detail.into(), "Download")
+                let detail = t!(
+                    "yt-dlp, a free program, {megabytes} MB. You only do this once",
+                    megabytes
+                );
+                (
+                    t!("One download is needed to play"),
+                    detail.into(),
+                    t!("Download"),
+                )
             }
         };
         let button = (!self.is_begun_elsewhere).then(|| {
@@ -111,7 +122,11 @@ fn running_row(progress: Progress, left: Option<String>, button: Button, cx: &Ap
                 .child(
                     h_flex()
                         .justify_between()
-                        .child(div().font_weight(FontWeight::MEDIUM).child(RUNNING))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(translate(RUNNING)),
+                        )
                         .child(div().text_color(muted).child(left)),
                 )
                 .child(h_flex().h(LINE).child(bar(progress, cx))),
@@ -122,7 +137,7 @@ fn running_row(progress: Progress, left: Option<String>, button: Button, cx: &Ap
 /// Moves on by itself while there is no telling how long it takes.
 fn bar(progress: Progress, cx: &App) -> Bar {
     Bar::new("setup-progress")
-        .accessibility_label(RUNNING)
+        .accessibility_label(translate(RUNNING))
         .h(BAR_HEIGHT)
         .color(cx.theme().primary)
         .value(progress.share() * 100.)
@@ -132,18 +147,22 @@ fn bar(progress: Progress, cx: &App) -> Bar {
 fn amount(progress: Progress) -> String {
     let megabytes = |bytes: u64| (bytes as f64 / 1e6).round();
     match progress {
-        Progress::Beginning => "Starting…".into(),
+        Progress::Beginning => t!("Starting…").into(),
         Progress::Downloading { done, total } => {
-            format!("{} of {} MB", megabytes(done), megabytes(total))
+            t!(
+                "{done} of {total} MB",
+                done = megabytes(done),
+                total = megabytes(total)
+            )
         }
-        Progress::Preparing => "Almost done…".into(),
+        Progress::Preparing => t!("Almost done…").into(),
     }
 }
 
 /// A small ring that fills up, for where there is no room for more.
 pub fn setup_ring(share: f32, size: Pixels, cx: &App) -> ProgressCircle {
     progress_ring("setup-ring", share, cx.theme().foreground, cx)
-        .accessibility_label(RUNNING)
+        .accessibility_label(translate(RUNNING))
         .size(size)
 }
 
@@ -174,15 +193,15 @@ impl RenderOnce for SetupLine {
                 let progress = download.progress();
                 let left = download.time_left().unwrap_or_else(|| amount(progress));
                 line.child(setup_ring(progress.share(), SIZE, cx))
-                    .child(format!("{RUNNING}. {left}"))
+                    .child(format!("{}. {left}", translate(RUNNING)))
             }
             Setup::Failed(_) => {
                 let account = self.account.clone();
-                line.child(FAILED).child(
+                line.child(translate(FAILED)).child(
                     Button::new("retry-setup")
                         .secondary()
                         .small()
-                        .label("Try again")
+                        .label(t!("Try again"))
                         .on_click(move |_, _, cx| account.update(cx, Account::set_up_playback)),
                 )
             }
@@ -203,9 +222,9 @@ pub fn open(
         let on_enter = account.clone();
         dialog
             .title(match account.read(cx).setup() {
-                Setup::Idle => "One download, then your music plays",
-                Setup::Running(_) => RUNNING,
-                Setup::Failed(_) => FAILED,
+                Setup::Idle => t!("One download, then your music plays"),
+                Setup::Running(_) => translate(RUNNING),
+                Setup::Failed(_) => translate(FAILED),
             })
             .w(WIDTH)
             .centered()
@@ -258,10 +277,11 @@ impl SetupPopup {
         let text = div().text_sm().text_color(theme.muted_foreground);
         match self.account.read(cx).setup() {
             Setup::Idle => text
-                .child(format!(
+                .child(t!(
                     "Orbit plays your songs from YouTube, and needs yt-dlp for that, a free \
                      program. It's {megabytes} MB, you only do this once, and your song starts \
-                     right after."
+                     right after.",
+                    megabytes
                 ))
                 .into_any_element(),
             Setup::Failed(problem) => text.child(format!("{problem}.")).into_any_element(),
@@ -304,18 +324,24 @@ impl Render for SetupPopup {
                 .on_click(move |_, _, cx| account.update(cx, Account::set_up_playback))
         };
         let [quiet, main] = match self.account.read(cx).setup() {
-            Setup::Idle => [close("not-now", "Not now").ghost(), begin("Download")],
-            Setup::Failed(_) => [close("not-now", "Not now").ghost(), begin("Try again")],
+            Setup::Idle => [
+                close("not-now", t!("Not now")).ghost(),
+                begin(t!("Download")),
+            ],
+            Setup::Failed(_) => [
+                close("not-now", t!("Not now")).ghost(),
+                begin(t!("Try again")),
+            ],
             Setup::Running(_) => {
                 let account = account.clone();
                 let cancel = Button::new("cancel-setup")
                     .ghost()
-                    .label("Cancel")
+                    .label(t!("Cancel"))
                     .on_click(move |_, window, cx| {
                         account.update(cx, Account::cancel_setup);
                         window.close_dialog(cx);
                     });
-                [cancel, close("hide", "Hide").secondary()]
+                [cancel, close("hide", t!("Hide")).secondary()]
             }
         };
         v_flex()

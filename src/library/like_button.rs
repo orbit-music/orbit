@@ -40,15 +40,19 @@ pub fn with_effect(button: impl IntoElement, effect: Option<LikeEffect>) -> Div 
 /// What pressing the heart does.
 pub fn like_label(liked: bool) -> SharedString {
     if liked {
-        "Remove from your liked songs".into()
+        t!("Remove from your liked songs").into()
     } else {
-        "Add to your liked songs".into()
+        t!("Add to your liked songs").into()
     }
 }
 
 /// What pressing the heart of an artist does.
 pub fn follow_label(followed: bool) -> &'static str {
-    if followed { "Unfollow" } else { "Follow" }
+    if followed {
+        t!("Unfollow")
+    } else {
+        t!("Follow")
+    }
 }
 
 /// Likes the song in a row or takes that back. It only shows under the pointer, unless the person
@@ -88,7 +92,7 @@ pub fn song_like(library: &Entity<Library>, uri: &str, cx: &App) -> impl IntoEle
         .gap_1()
         .when(refused, |this| {
             let text = div().text_xs().text_color(muted);
-            this.child(text.child("Couldn't save"))
+            this.child(text.child(t!("Couldn't save")))
         })
         // Keeps its place while it is not known, so that nothing moves.
         .child(

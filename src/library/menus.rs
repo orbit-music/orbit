@@ -63,7 +63,9 @@ impl Batch {
             Ok(songs) => cx.update(|cx| then(songs.to_vec(), cx)),
             Err(error) => {
                 log::error!("Could not load the songs of a collection: {error}");
-                let _ = library.update(cx, |_, cx| say("Couldn't load the songs. Try again.", cx));
+                let _ = library.update(cx, |_, cx| {
+                    say(t!("Couldn't load the songs. Try again."), cx)
+                });
             }
         })
         .detach();
@@ -172,9 +174,9 @@ impl SongMenu {
             return menu;
         };
         let (label, glyph) = if liked {
-            ("Remove from liked songs", Glyph::HeartFilled)
+            (t!("Remove from liked songs"), Glyph::HeartFilled)
         } else {
-            ("Add to liked songs", Glyph::Heart)
+            (t!("Add to liked songs"), Glyph::Heart)
         };
         let (library, uri) = (self.library.clone(), self.uri.clone());
         menu.item(item(label, glyph).on_click(move |_, _, cx| {
@@ -186,7 +188,7 @@ impl SongMenu {
         match self.place.clone() {
             Some(Place::Playlist(playlist, songs, ix)) if playlist.rights.songs => {
                 let library = self.library.clone();
-                let remove = item("Remove from this playlist", Glyph::Trash);
+                let remove = item(t!("Remove from this playlist"), Glyph::Trash);
                 menu.item(remove.on_click(move |_, _, cx| {
                     library.update(cx, |library, cx| {
                         library.remove_from_playlist(&playlist, &songs, ix, cx);
@@ -195,7 +197,7 @@ impl SongMenu {
             }
             Some(Place::Queue(ix)) => {
                 let (library, playback) = (self.library.clone(), self.playback.clone());
-                let remove = item("Remove from the queue", Glyph::Close);
+                let remove = item(t!("Remove from the queue"), Glyph::Close);
                 menu.item(remove.on_click(move |_, _, cx| {
                     unqueue(ix, &library, &playback, cx);
                 }))
@@ -221,10 +223,14 @@ impl SongMenu {
         let menu = menu.separator();
         let menu = match &*artists {
             [] => menu,
-            [artist] => menu.item(opens(item("Go to artist", Glyph::User), artist, &library)),
+            [artist] => menu.item(opens(
+                item(t!("Go to artist"), Glyph::User),
+                artist,
+                &library,
+            )),
             _ => menu.submenu_with_icon(
                 Some(icon(Glyph::User)),
-                "Go to artist",
+                t!("Go to artist"),
                 window,
                 cx,
                 move |menu, _, _| {
@@ -240,7 +246,7 @@ impl SongMenu {
         };
         album.iter().fold(menu, |menu, album| {
             menu.item(opens(
-                item("Go to album", Glyph::Disc),
+                item(t!("Go to album"), Glyph::Disc),
                 album,
                 &self.library,
             ))
@@ -272,7 +278,7 @@ impl CollectionMenu {
         let (library, collection) = (self.library.clone(), self.collection.clone());
         let batch = Batch::Collection(self.collection.clone());
         let playback = self.playback.clone();
-        let play = item("Play", Glyph::Play)
+        let play = item(t!("Play"), Glyph::Play)
             .disabled(!playback.read(cx).can_play())
             .on_click(move |_, _, cx| {
                 let playback = playback.clone();
@@ -308,26 +314,26 @@ impl CollectionMenu {
     /// For the person's own playlists.
     fn edit_items(&self, menu: PopupMenu) -> PopupMenu {
         let (library, playlist) = (self.library.clone(), self.collection.clone());
-        let edit = item("Edit…", Glyph::Pencil).on_click(move |_, window, cx| {
+        let edit = item(t!("Edit…"), Glyph::Pencil).on_click(move |_, window, cx| {
             let subject = Subject::Known(playlist.clone());
             playlist_dialog::open(subject, library.clone(), window, cx);
         });
         let (library, playlist) = (self.library.clone(), self.collection.clone());
-        let delete = item("Delete…", Glyph::Trash)
+        let delete = item(t!("Delete…"), Glyph::Trash)
             .danger()
             .on_click(move |_, window, cx| {
                 let (library, playlist) = (library.clone(), playlist.clone());
                 let detail = if local::get(cx).is_made(&playlist.uri) {
-                    "It is only on this computer, so it is gone for good."
+                    t!("It is only on this computer, so it is gone for good.")
                 } else if local::keeps_library(cx) {
-                    "It disappears from Orbit, but stays on Spotify."
+                    t!("It disappears from Orbit, but stays on Spotify.")
                 } else {
-                    "It disappears from your library on all your devices."
+                    t!("It disappears from your library on all your devices.")
                 };
                 Warning {
-                    title: format!("Delete “{}”?", playlist.name).into(),
+                    title: t!("Delete “{name}”?", name = playlist.name).into(),
                     detail: detail.into(),
-                    action: "Delete",
+                    action: t!("Delete"),
                     harmful: true,
                 }
                 .open(window, cx, move |_, cx| {
@@ -360,9 +366,9 @@ impl CollectionMenu {
         let (library, playlist) = (self.library.clone(), self.collection.clone());
         let saved = library.read(cx).has_playlist(&playlist);
         let (label, glyph) = if saved {
-            ("Remove from your library", Glyph::Close)
+            (t!("Remove from your library"), Glyph::Close)
         } else {
-            ("Save to your library", Glyph::Plus)
+            (t!("Save to your library"), Glyph::Plus)
         };
         menu.separator()
             .item(item(label, glyph).on_click(move |_, _, cx| {
@@ -417,8 +423,8 @@ fn queue_items(
                 });
             })
     };
-    menu.item(add("Play next", Glyph::ListStart, true))
-        .item(add("Add to queue", Glyph::ListEnd, false))
+    menu.item(add(t!("Play next"), Glyph::ListStart, true))
+        .item(add(t!("Add to queue"), Glyph::ListEnd, false))
 }
 
 fn enqueue(
@@ -443,17 +449,17 @@ fn enqueue(
     }
     let text = match (count, right_after) {
         (0, _) => {
-            return library.update(cx, |_, cx| say("There are no songs in it", cx));
+            return library.update(cx, |_, cx| say(t!("There are no songs in it"), cx));
         }
         // Getting it takes a moment, in which nothing else would say so.
         _ if plays_now => {
-            let text = "Nothing was playing, so it plays now";
+            let text = t!("Nothing was playing, so it plays now");
             return library.update(cx, |_, cx| say(text, cx));
         }
-        (1, true) => "Plays next".to_owned(),
-        (1, false) => "Added to the queue".to_owned(),
-        (_, true) => format!("{count} songs play next"),
-        (_, false) => format!("Added {count} songs to the queue"),
+        (1, true) => t!("Plays next").to_owned(),
+        (1, false) => t!("Added to the queue").to_owned(),
+        (_, true) => t!("{count} songs play next", count),
+        (_, false) => t!("Added {count} songs to the queue", count),
     };
     let playback = playback.clone();
     library.update(cx, |_, cx| {
@@ -473,7 +479,14 @@ pub fn unqueue(ix: usize, library: &Entity<Library>, playback: &Entity<Playback>
         playback.unqueue(ix)
     });
     let song = song.into_iter().collect();
-    offer_to_requeue("Removed from the queue", song, ix, library, playback, cx);
+    offer_to_requeue(
+        t!("Removed from the queue"),
+        song,
+        ix,
+        library,
+        playback,
+        cx,
+    );
 }
 
 /// Takes every song out of the queue, but asks first.
@@ -485,9 +498,9 @@ pub fn ask_to_clear_queue(
 ) {
     let (library, playback) = (library.clone(), playback.clone());
     Warning {
-        title: "Clear the queue?".into(),
-        detail: "The songs you added are taken out. The current song keeps playing.".into(),
-        action: "Clear",
+        title: t!("Clear the queue?").into(),
+        detail: t!("The songs you added are taken out. The current song keeps playing.").into(),
+        action: t!("Clear"),
         harmful: true,
     }
     .open(window, cx, move |_, cx| {
@@ -500,7 +513,7 @@ fn clear_queue(library: &Entity<Library>, playback: &Entity<Playback>, cx: &mut 
         cx.notify();
         playback.clear_queue()
     });
-    offer_to_requeue("Cleared the queue", songs, 0, library, playback, cx);
+    offer_to_requeue(t!("Cleared the queue"), songs, 0, library, playback, cx);
 }
 
 fn offer_to_requeue(
@@ -532,7 +545,7 @@ fn like(uri: &str, liked: bool, library: &Entity<Library>, cx: &mut App) {
         // Taking it back always says so.
         if liked && library.is_liked(uri) == Some(true) {
             let (this, uri) = (cx.entity(), uri.to_owned());
-            say_with_undo("Added to your liked songs", cx, move |cx| {
+            say_with_undo(t!("Added to your liked songs"), cx, move |cx| {
                 this.update(cx, |library, cx| library.unlike_quietly(&uri, cx));
             });
         }
@@ -549,7 +562,7 @@ fn playlist_submenu(
     let library = library.clone();
     menu.submenu_with_icon(
         Some(icon(Glyph::ListPlus)),
-        "Add to playlist",
+        t!("Add to playlist"),
         window,
         cx,
         move |menu, _, cx| playlist_items(menu, &batch, &library, cx),
@@ -574,7 +587,7 @@ pub fn playlist_items(
         .collect();
     let new = {
         let (batch, library) = (batch.clone(), library.clone());
-        item("New playlist…", Glyph::Plus).on_click(move |_, window, cx| {
+        item(t!("New playlist…"), Glyph::Plus).on_click(move |_, window, cx| {
             playlist_dialog::open(Subject::New(batch.clone()), library.clone(), window, cx);
         })
     };

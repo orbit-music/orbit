@@ -23,6 +23,7 @@ use super::{
     themes::themes,
 };
 use crate::{
+    language::translate,
     theme::{
         Appearance, Color, Palette, Part,
         fonts::{self, SYSTEM},
@@ -34,19 +35,31 @@ const MAX_NAME_LENGTH: usize = 40;
 
 /// The parts with a row of their own: what they are called, and where they are.
 const COLORS: [(Part, &str, &str); 6] = [
-    (Part::Background, "Background", "Behind everything"),
-    (Part::Surface, "Player bar", "The bar at the bottom"),
+    (
+        Part::Background,
+        text!("Background"),
+        text!("Behind everything"),
+    ),
+    (
+        Part::Surface,
+        text!("Player bar"),
+        text!("The bar at the bottom"),
+    ),
     (
         Part::Raised,
-        "Buttons and menus",
-        "Also whatever is selected",
+        text!("Buttons and menus"),
+        text!("Also whatever is selected"),
     ),
-    (Part::Text, "Text", "Titles and names"),
-    (Part::MutedText, "Quiet text", "Artists, times, and details"),
+    (Part::Text, text!("Text"), text!("Titles and names")),
+    (
+        Part::MutedText,
+        text!("Quiet text"),
+        text!("Artists, times, and details"),
+    ),
     (
         Part::Accent,
-        "Keyboard outline",
-        "Shows where the keyboard is",
+        text!("Keyboard outline"),
+        text!("Shows where the keyboard is"),
     ),
 ];
 
@@ -58,7 +71,11 @@ impl SelectItem for FontName {
     type Value = SharedString;
 
     fn title(&self) -> SharedString {
-        self.0.clone()
+        if self.0 == SYSTEM {
+            translate(SYSTEM).into()
+        } else {
+            self.0.clone()
+        }
     }
 
     fn render(&self, _: &mut Window, _: &mut App) -> impl IntoElement {
@@ -68,7 +85,7 @@ impl SelectItem for FontName {
             .line_height(px(20.))
             .truncate()
             .when(self.0 != SYSTEM, |this| this.font_family(self.0.clone()))
-            .child(self.0.clone())
+            .child(self.title())
     }
 
     fn value(&self) -> &SharedString {
@@ -113,7 +130,7 @@ impl ThemeEditor {
         .detach();
         let name = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("Name")
+                .placeholder(t!("Name"))
                 .validate(|name, _| name.chars().count() <= MAX_NAME_LENGTH)
         });
         cx.subscribe_in(&name, window, |this, _, event, window, cx| {
@@ -203,34 +220,34 @@ impl ThemeEditor {
     fn render_font(&self, cx: &App) -> impl IntoElement {
         let font = &get(cx).font;
         let detail = if fonts::is_installed(font, cx) {
-            "Used in the whole app".to_owned()
+            t!("Used in the whole app").to_owned()
         } else {
-            format!("“{font}” isn't on this computer")
+            t!("“{font}” isn't on this computer", font)
         };
         let list = Select::new(&self.font)
             .w(px(200.))
-            .accessibility_label("Font")
-            .placeholder("Choose a font")
-            .search_placeholder("Search fonts");
-        Group::new("Text").child(row("Font", detail, list, cx))
+            .accessibility_label(t!("Font"))
+            .placeholder(t!("Choose a font"))
+            .search_placeholder(t!("Search fonts"));
+        Group::new(t!("Text")).child(row(t!("Font"), detail, list, cx))
     }
 
     fn render_name(&self, cx: &App) -> impl IntoElement {
-        let title = "Your own theme";
+        let title = t!("Your own theme");
         if !get(cx).has_own_theme() {
-            let detail = "Starts when you change a color below";
+            let detail = t!("Starts when you change a color below");
             return row(title, detail, div(), cx).into_any_element();
         }
         let name = self.named.clone();
         let delete = Button::new("delete-theme")
             .danger()
-            .label("Delete")
+            .label(t!("Delete"))
             .on_click(move |_, window, cx| {
                 let name = name.clone();
                 Warning {
-                    title: format!("Delete “{name}”?").into(),
-                    detail: "Its colors are gone for good.".into(),
-                    action: "Delete",
+                    title: t!("Delete “{name}”?", name).into(),
+                    detail: t!("Its colors are gone for good.").into(),
+                    action: t!("Delete"),
                     harmful: true,
                 }
                 .open(window, cx, move |_, cx| {
@@ -241,7 +258,7 @@ impl ThemeEditor {
             .gap_2()
             .child(div().w(px(160.)).child(Input::new(&self.name)))
             .child(delete);
-        row(title, "Name it as you like", controls, cx).into_any_element()
+        row(title, t!("Name it as you like"), controls, cx).into_any_element()
     }
 
     /// The pickers of the parts that `is_shown` picks, next to each other.
@@ -278,31 +295,40 @@ impl ThemeEditor {
     fn render_colors(&self, cx: &App) -> impl IntoElement {
         let palette = get(cx).palette();
         let rows = COLORS.map(|(part, title, detail)| {
+            let (title, detail) = (translate(title), translate(detail));
             let swatch = self.swatches(title, &palette, |other| other == part, cx);
             row(title, detail, swatch, cx)
         });
         let seek_bar = self.swatches(
-            "Progress bar",
+            t!("Progress bar"),
             &palette,
             |part| matches!(part, Part::SeekBar(_)),
             cx,
         );
         let art = self.swatches(
-            "Home page art",
+            t!("Home page art"),
             &palette,
             |part| matches!(part, Part::Art(_)),
             cx,
         );
-        Group::new("Colors")
+        Group::new(t!("Colors"))
             .child(self.render_name(cx))
             .children(rows)
-            .child(row("Progress bar", "From start to end", seek_bar, cx))
-            .child(row("Home page art", "From cold to hot", art, cx))
             .child(row(
-                "Style",
-                "Fits small details to the background",
+                t!("Progress bar"),
+                t!("From start to end"),
+                seek_bar,
+                cx,
+            ))
+            .child(row(t!("Home page art"), t!("From cold to hot"), art, cx))
+            .child(row(
+                t!("Style"),
+                t!("Fits small details to the background"),
                 choice(
-                    [("Dark", Appearance::Dark), ("Light", Appearance::Light)],
+                    [
+                        (t!("Dark"), Appearance::Dark),
+                        (t!("Light"), Appearance::Light),
+                    ],
                     palette.appearance,
                     Settings::set_appearance,
                 ),
@@ -333,7 +359,7 @@ impl Render for ThemeEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync(window, cx);
         groups()
-            .child(Group::new("Theme").child(themes(get(cx), cx)))
+            .child(Group::new(t!("Theme")).child(themes(get(cx), cx)))
             .child(self.render_font(cx))
             .child(self.render_colors(cx))
     }

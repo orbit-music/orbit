@@ -16,6 +16,7 @@ use gpui_kit::{
 use super::profile::{NOT_SAVED, Profile};
 use crate::{
     account::Account,
+    language::translate,
     ui::{Cropper, NewPicture, dim_behind, loading_ring},
 };
 
@@ -41,7 +42,7 @@ pub fn open(
     let id = window.open_dialog(cx, move |dialog, _, cx| {
         let on_enter = shown.clone();
         dialog
-            .title("Crop picture")
+            .title(t!("Crop picture"))
             .w(WIDTH)
             .centered()
             .p_5()
@@ -103,7 +104,7 @@ impl Popup {
                 Err(_) if window.active_dialog(cx) == Some(id) => {
                     let _ = this.update(cx, |this, cx| {
                         this.saving = false;
-                        this.problem = Some(NOT_SAVED.into());
+                        this.problem = Some(translate(NOT_SAVED).into());
                         cx.notify();
                     });
                 }
@@ -122,18 +123,22 @@ impl Render for Popup {
         let (note, color) = match &self.problem {
             Some(problem) => (problem.clone(), theme.danger),
             None => (
-                "Drag to move, scroll to zoom.".into(),
+                t!("Drag to move, scroll to zoom.").into(),
                 theme.muted_foreground,
             ),
         };
         let cancel = Button::new("cancel")
             .secondary()
-            .label("Cancel")
+            .label(t!("Cancel"))
             .disabled(self.saving)
             .on_click(|_, window, cx| window.close_dialog(cx));
         let save = Button::new("save")
             .primary()
-            .label(if self.saving { "Saving…" } else { "Save" })
+            .label(if self.saving {
+                t!("Saving…")
+            } else {
+                t!("Save")
+            })
             .when(self.saving, |this| {
                 let color = theme.primary_foreground;
                 this.icon(loading_ring("saving", color, cx)).loading(true)

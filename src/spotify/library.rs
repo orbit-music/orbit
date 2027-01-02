@@ -180,7 +180,7 @@ impl Library {
         Collection {
             kind: Kind::LikedSongs,
             uri: format!("spotify:user:{}:collection", self.0.username()).into(),
-            name: "Liked Songs".into(),
+            name: t!("Liked Songs").into(),
             detail: count.map(song_count).unwrap_or_default(),
             artists: Vec::new(),
             cover: Vec::new(),
@@ -663,8 +663,8 @@ fn uri_of(kind: &str, id: &[u8]) -> Option<Arc<str>> {
 
 pub fn song_count(count: usize) -> Arc<str> {
     match count {
-        1 => "1 song".into(),
-        count => format!("{count} songs").into(),
+        1 => t!("1 song").into(),
+        count => t!("{count} songs", count).into(),
     }
 }
 

@@ -15,6 +15,7 @@ use super::{
     notice::{refuse, say_with_undo},
 };
 use crate::{
+    language::Language,
     local::{self, Local, Version},
     settings,
     spotify::{self, Collection, Error, Found, Kind, Lyrics, Releases, Song},
@@ -35,6 +36,8 @@ pub struct Library {
     out_of_reach: bool,
     /// Whether what is above includes the library on Spotify.
     synced: bool,
+    /// What the names and details above are in.
+    language: Language,
     /// Begins with the liked songs.
     pub(super) playlists: Shelf,
     /// The songs of playlists that were changed here, by URI, until they are loaded again.
@@ -104,6 +107,7 @@ impl Library {
             connecting: false,
             out_of_reach: false,
             synced: true,
+            language: Language::English,
             playlists: Shelf::Loading,
             changed: HashMap::new(),
             made_covers: HashSet::new(),
@@ -234,7 +238,7 @@ impl Library {
         self.change_like(uri, liked, cx);
         if was_liked == Some(true) && self.is_liked(uri) == Some(false) {
             let (this, uri) = (cx.entity(), uri.to_owned());
-            say_with_undo("Removed from your liked songs", cx, move |cx| {
+            say_with_undo(t!("Removed from your liked songs"), cx, move |cx| {
                 this.update(cx, |this, cx| this.change_like(&uri, true, cx));
             });
         }
@@ -252,7 +256,7 @@ impl Library {
                 return;
             }
             if let Err(error) = local::change(cx, |local| local.like(uri, liked)) {
-                return refuse("Couldn't save that", &error, cx);
+                return refuse(t!("Couldn't save that"), &error, cx);
             }
             self.start_effect(uri, liked, cx);
             self.likes.show(uri, liked);
@@ -324,10 +328,17 @@ impl Library {
         &self.artists
     }
 
-    /// Begins again with or without the library on Spotify, if the person decided that.
+    /// Begins again if the person decided whether to have the library on Spotify, or for another
+    /// language.
     pub fn follow_settings(&mut self, cx: &mut Context<Self>) {
-        if self.source.is_none() || self.synced == settings::get(cx).sync_library {
+        let settings = settings::get(cx);
+        let is_as_synced = self.synced == settings.sync_library;
+        if self.source.is_none() || (is_as_synced && self.language == settings.language) {
             return;
+        }
+        if is_as_synced {
+            // What is there can stay until it is there in the other language.
+            return self.load(cx);
         }
         for shelf in [&mut self.playlists, &mut self.albums, &mut self.artists] {
             *shelf = Shelf::Loading;
@@ -349,6 +360,7 @@ impl Library {
 
         let synced = settings::get(cx).sync_library;
         self.synced = synced;
+        self.language = settings::get(cx).language;
         let artwork = source.clone();
         let spotify = synced.then_some(source);
         let playlists = or_nothing(spotify.clone().map(spotify::Library::playlists));

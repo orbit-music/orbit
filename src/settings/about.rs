@@ -10,6 +10,7 @@ use gpui_kit::{
 };
 
 use crate::{
+    language::translate,
     theme,
     ui::{Brand, Glyph},
 };
@@ -21,7 +22,7 @@ const LINK: u32 = 0x427df0;
 
 /// Where people can support the app.
 const SUPPORT: Brand = Brand {
-    label: "Support on Ko-fi",
+    label: text!("Support on Ko-fi"),
     glyph: Glyph::KoFi,
     color: 0x72a4f2,
     text: 0x202020,
@@ -46,29 +47,31 @@ pub fn about(cx: &App) -> impl IntoElement {
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(crate::NAME),
         )
-        .child(div().text_color(theme.muted_foreground).child(concat!(
-            "Version ",
-            env!("CARGO_PKG_VERSION"),
-            " beta"
+        .child(div().text_color(theme.muted_foreground).child(t!(
+            "Version {version} beta",
+            version = env!("CARGO_PKG_VERSION")
         )))
         .child(
             h_flex()
                 .pt_6()
                 .gap(px(5.))
-                .child("Made with")
+                .child(t!("Made with"))
                 .child(
                     Icon::new(Glyph::HeartFilled)
                         .size(px(14.))
                         .text_color(theme::liked()),
                 )
-                .child("by")
+                .child(t!("by"))
                 .child(maker(cx)),
         )
         .child(
             div().pt_4().child(
-                SUPPORT
-                    .picture_button(cx)
-                    .on_click(|_, _, cx| cx.open_url(SUPPORT_PAGE)),
+                Brand {
+                    label: translate(SUPPORT.label),
+                    ..SUPPORT
+                }
+                .picture_button(cx)
+                .on_click(|_, _, cx| cx.open_url(SUPPORT_PAGE)),
             ),
         )
 }
@@ -77,7 +80,7 @@ pub fn about(cx: &App) -> impl IntoElement {
 fn maker(cx: &App) -> impl IntoElement {
     let ring = cx.theme().ring;
     Pressable::new("maker")
-        .accessibility_label(format!("{MAKER} on GitHub"))
+        .accessibility_label(t!("{name} on GitHub", name = MAKER))
         .cursor_pointer()
         .underline()
         .text_decoration_wavy()

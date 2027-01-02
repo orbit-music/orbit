@@ -266,7 +266,7 @@ impl CollectionPage {
         let (library, playlist) = (self.library.clone(), self.collection.clone());
         let ring = cx.theme().ring;
         Pressable::new(COVER)
-            .accessibility_label("Edit playlist")
+            .accessibility_label(t!("Edit playlist"))
             .group(COVER)
             // Clicking must not take focus, or Space would press this instead of playing.
             .on_any_mouse_down(|_, window, _| window.prevent_default())
@@ -308,7 +308,7 @@ impl CollectionPage {
             _ => theme.radius_lg,
         };
         let detail = match collection.kind {
-            Kind::Artist => "Artist".into(),
+            Kind::Artist => t!("Artist").into(),
             _ => SharedString::from(&collection.detail),
         };
         let art = artwork(collection, &collection.cover, HEADER_COVER, radius, cx);
@@ -346,8 +346,13 @@ impl CollectionPage {
             .when_some(self.from.as_ref(), |this, from| {
                 this.child(
                     h_flex().ml(-px(8.)).child(
-                        icon_button("back", Glyph::ArrowLeft, format!("Back to {from}"), cx)
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(Back))),
+                        icon_button(
+                            "back",
+                            Glyph::ArrowLeft,
+                            t!("Back to {page}", page = from),
+                            cx,
+                        )
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(Back))),
                     ),
                 )
             })
@@ -375,7 +380,7 @@ impl CollectionPage {
                                     Button::new("play-all")
                                         .primary()
                                         .icon(Icon::new(Glyph::Play))
-                                        .label("Play")
+                                        .label(t!("Play"))
                                         .disabled(!playback.can_play() || is_empty)
                                         // One or the other: a tooltip also listens for the
                                         // pointer, and only one can.
@@ -403,7 +408,7 @@ impl CollectionPage {
                                             icon_button(
                                                 "collection-menu",
                                                 Glyph::Ellipsis,
-                                                "More",
+                                                t!("More"),
                                                 cx,
                                             )
                                             .dropdown_menu(move |view, window, cx| {
@@ -425,17 +430,17 @@ impl CollectionPage {
                 let rows = v_flex().size_full().px_6().overflow_hidden().children(rows);
                 pulse("songs-loading", rows).into_any_element()
             }
-            Songs::Failed => message("Couldn't load the songs", cx)
+            Songs::Failed => message(t!("Couldn't load the songs"), cx)
                 .child(try_again(cx.listener(|this, _, _, cx| this.load(cx))))
                 .into_any_element(),
             Songs::Ready(songs) if songs.is_empty() => {
-                message("No songs in here yet", cx).into_any_element()
+                message(t!("No songs in here yet"), cx).into_any_element()
             }
             Songs::Ready(_) if self.finder.order().is_some_and(|order| order.is_empty()) => {
                 let text = if self.finder.is_gathering() {
                     ""
                 } else {
-                    "No songs found"
+                    t!("No songs found")
                 };
                 message(text, cx).into_any_element()
             }
@@ -511,7 +516,7 @@ impl CollectionPage {
         let Some(song) = song else {
             let gone = details.is_some();
             return row.child(if gone {
-                div().text_color(muted).child("No longer on Spotify")
+                div().text_color(muted).child(t!("No longer on Spotify"))
             } else {
                 names_skeleton(cx)
             });

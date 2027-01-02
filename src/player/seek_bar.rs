@@ -147,7 +147,7 @@ impl Render for SeekBar {
         };
 
         Slider::new(&self.slider)
-            .accessibility_label("Seek")
+            .accessibility_label(t!("Seek"))
             .track_focus(&self.focus)
             .w_full()
             .child(

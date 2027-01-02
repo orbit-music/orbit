@@ -14,7 +14,7 @@ use super::Glyph;
 /// A section's title, which leads to the rest of it.
 pub fn section_title(title: &'static str, cx: &App) -> Pressable {
     plain_title(title)
-        .accessibility_label(format!("{title}, see all"))
+        .accessibility_label(t!("{title}, see all", title))
         .child(chevron(title, false, cx))
 }
 
@@ -23,8 +23,8 @@ pub fn section_title(title: &'static str, cx: &App) -> Pressable {
 pub fn folding_title(title: &'static str, unfolded: Option<bool>, cx: &App) -> Pressable {
     let label = match unfolded {
         None => title.to_owned(),
-        Some(false) => format!("{title}, show all"),
-        Some(true) => format!("{title}, show less"),
+        Some(false) => t!("{title}, show all", title),
+        Some(true) => t!("{title}, show less", title),
     };
     plain_title(title)
         .accessibility_label(label)

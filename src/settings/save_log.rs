@@ -64,20 +64,20 @@ impl Render for SaveLog {
         let (glyph, detail) = match self.saved {
             None => (
                 Glyph::Download,
-                "Recent errors and song IDs, to add to a report",
+                t!("Recent errors and song IDs, to add to a report"),
             ),
-            Some(true) => (Glyph::Check, "Saved. Now you can add it to a report"),
+            Some(true) => (Glyph::Check, t!("Saved. Now you can add it to a report")),
             Some(false) => (
                 Glyph::Download,
-                "Could not be saved there. Try another folder",
+                t!("Could not be saved there. Try another folder"),
             ),
         };
         let button = Button::new("save-log")
             .secondary()
             .icon(Icon::new(glyph).size(px(16.)).ml(-ICON_MARGIN))
-            .label("Save log")
+            .label(t!("Save log"))
             .on_click(cx.listener(Self::save));
-        row("Log file", detail, button, cx)
+        row(t!("Log file"), detail, button, cx)
     }
 }
 

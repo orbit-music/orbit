@@ -438,7 +438,8 @@ impl Director {
         log::error!("Could not play a song: {problem}");
         self.failures += 1;
         let many = self.failures >= MOST_FAILURES;
-        if let Some(reason) = hopeless.or(many.then_some("Several songs in a row didn't work")) {
+        if let Some(reason) = hopeless.or(many.then_some(t!("Several songs in a row didn't work")))
+        {
             self.stop();
             self.send(Event::Problem(reason));
         } else {

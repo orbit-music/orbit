@@ -1,6 +1,6 @@
 use std::{collections::HashMap, sync::Arc};
 
-use chrono::{Datelike, Days, Local, NaiveDate};
+use chrono::{Days, Local, NaiveDate};
 use gpui_kit::{
     AnyElement, App, Context, Div, Entity, FontWeight, Pixels, SharedString, Task, Window,
     base::Button as Pressable,
@@ -15,6 +15,7 @@ use super::{
     week::{DAYS, Week, first_day, spoken},
 };
 use crate::{
+    language,
     library::{
         CARD_PADDING, CollectionMenu, Library, Open, SongMenu, artwork, head_start, message,
         row_end, sign_in_first, song_cover, song_like, song_names, song_row, song_skeleton,
@@ -204,8 +205,8 @@ impl WeekPage {
         };
         let (hours, minutes) = (minutes / 60, minutes % 60);
         let listened = match self.week.comparison() {
-            Some(comparison) => format!("of music, {comparison}"),
-            None => "of music".into(),
+            Some(comparison) => t!("of music, {comparison}", comparison),
+            None => t!("of music").into(),
         };
         v_flex()
             .flex_none()
@@ -214,9 +215,9 @@ impl WeekPage {
                 h_flex()
                     .items_baseline()
                     .gap_3()
-                    .when(hours > 0, |this| this.child(part(hours, "h")))
+                    .when(hours > 0, |this| this.child(part(hours, t!("h"))))
                     .when(hours == 0 || minutes > 0, |this| {
-                        this.child(part(minutes, "min"))
+                        this.child(part(minutes, t!("min")))
                     }),
             )
             .child(
@@ -266,7 +267,7 @@ impl WeekPage {
                         // As tall as the line below the time, so both are level.
                         .line_height(px(20.))
                         .text_color(text)
-                        .child(day.format("%a").to_string()),
+                        .child(language::short_weekday(day)),
                 )
         });
         h_flex().flex_1().min_w_0().gap_2().children(days)
@@ -276,7 +277,7 @@ impl WeekPage {
     fn render_artists(&self, cx: &mut Context<Self>) -> Option<Div> {
         let section = v_flex()
             .flex_none()
-            .child(folding_title("Top artists", None, cx));
+            .child(folding_title(t!("Top artists"), None, cx));
         let room = div().relative().mx_2().w(TRIANGLE_WIDTH).h(TRIANGLE_HEIGHT);
         let Some(artists) = &self.artists else {
             let shapes = (0..TOP).map(|place| {
@@ -332,7 +333,12 @@ impl WeekPage {
             collection: artist.clone(),
         };
         let name = SharedString::from(&artist.name);
-        let label = format!("Number {}, {name}, {}", place + 1, artist.detail);
+        let label = t!(
+            "Number {place}, {name}, {plays}",
+            place = place + 1,
+            name,
+            plays = artist.detail
+        );
         let button = Pressable::new(("top-artist", place))
             .accessibility_label(label)
             // Clicking must not take focus, or Space would press this instead of playing.
@@ -392,7 +398,7 @@ impl WeekPage {
     fn render_songs(&self, cx: &mut Context<Self>) -> Div {
         let section = v_flex()
             .flex_none()
-            .child(folding_title("Top songs", None, cx));
+            .child(folding_title(t!("Top songs"), None, cx));
         if self.artists.is_none() {
             // The covers come after the numbers.
             let shapes = (0..SONGS).map(|_| song_skeleton(cx).pl(px(8.) + NUMBER_WIDTH + px(12.)));
@@ -447,14 +453,18 @@ impl WeekPage {
 
     fn render_contents(&self, cx: &mut Context<Self>) -> AnyElement {
         if !self.library.read(cx).is_connected() {
-            return sign_in_first("Sign in with Spotify to see your week", &self.library, cx)
-                .into_any_element();
+            return sign_in_first(
+                t!("Sign in with Spotify to see your week"),
+                &self.library,
+                cx,
+            )
+            .into_any_element();
         }
         if self.week.is_empty() {
-            return message("Play some music to see your week here", cx).into_any_element();
+            return message(t!("Play some music to see your week here"), cx).into_any_element();
         }
         if self.artists.is_none() && self.history.read(cx).has_failed() {
-            return message("Couldn't load your week", cx)
+            return message(t!("Couldn't load your week"), cx)
                 .child(try_again(cx.listener(|this, _, _, cx| this.open(cx))))
                 .into_any_element();
         }
@@ -518,7 +528,7 @@ impl Render for WeekPage {
             // Lets go of the covers when the page closes.
             .image_cache(retain_all("week-covers"))
             .child(
-                v_flex().px_8().child(heading("My Week")).child(
+                v_flex().px_8().child(heading(t!("My Week"))).child(
                     div()
                         .text_sm()
                         .line_height(px(20.))
@@ -532,18 +542,12 @@ impl Render for WeekPage {
 
 /// The days of the week that ends `today`.
 fn dates(today: NaiveDate) -> String {
-    let first = first_day(today);
-    let last = if first.month() == today.month() {
-        today.format("%-d")
-    } else {
-        today.format("%B %-d")
-    };
-    format!("{} – {last}", first.format("%B %-d"))
+    language::days(first_day(today), today)
 }
 
 fn plays(count: usize) -> SharedString {
     match count {
-        1 => "1 play".into(),
-        _ => format!("{count} plays").into(),
+        1 => t!("1 play").into(),
+        _ => t!("{count} plays", count).into(),
     }
 }

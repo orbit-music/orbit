@@ -88,9 +88,9 @@ impl Sidebar {
     fn render_header(&self, expansion: f32, cx: &Context<Self>) -> impl IntoElement {
         let title_opacity = layout::title_opacity(expansion);
         let label = if self.collapsed {
-            "Expand sidebar"
+            t!("Expand sidebar")
         } else {
-            "Collapse sidebar"
+            t!("Collapse sidebar")
         };
         h_flex()
             .relative()
@@ -180,11 +180,11 @@ impl Sidebar {
                             .bg(cx.theme().sidebar_accent),
                     )
                     .children(self.render_rows(Page::MAIN, expansion, cx))
-                    .child(heading("More", expansion, cx))
+                    .child(heading(t!("More"), expansion, cx))
                     .children(self.render_rows(Page::MORE, expansion, cx))
                     .when(signed_in || loading, |this| {
                         this.child(
-                            heading("Playlists", expansion, cx)
+                            heading(t!("Playlists"), expansion, cx)
                                 .when(signed_in && title_opacity > 0., |this| {
                                     this.child(new_playlist_button(title_opacity, cx))
                                 }),
@@ -250,11 +250,11 @@ impl Sidebar {
             .whitespace_nowrap()
             .text_color(cx.theme().muted_foreground)
             .opacity(title_opacity)
-            .child("Couldn't load playlists")
+            .child(t!("Couldn't load playlists"))
             .child(
                 Button::new("reload-playlists")
                     .small()
-                    .label("Try again")
+                    .label(t!("Try again"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.library.update(cx, Library::load);
                     })),
@@ -290,8 +290,8 @@ fn new_playlist_button(opacity: f32, cx: &App) -> Div {
         .right_0()
         .opacity(opacity)
         .child(
-            icon_button("new-playlist", Glyph::Plus, "New playlist", cx)
-                .tooltip_with_action("New playlist", &NewPlaylist, None)
+            icon_button("new-playlist", Glyph::Plus, t!("New playlist"), cx)
+                .tooltip_with_action(t!("New playlist"), &NewPlaylist, None)
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(NewPlaylist), cx)),
         )
 }

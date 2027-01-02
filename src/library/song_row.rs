@@ -33,7 +33,7 @@ pub fn song_row(
     let hover = cx.theme().list_hover;
     let label = match song {
         Some(song) => SharedString::from(format!("{}, {}", song.title, song.artist_names())),
-        None => "Song".into(),
+        None => t!("Song").into(),
     };
     Pressable::new(id)
         .accessibility_label(label)

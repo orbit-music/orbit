@@ -26,10 +26,12 @@ pub fn open(batch: Batch, library: Entity<Library>, window: &mut Window, cx: &mu
     window.open_dialog(cx, move |dialog, _, cx| {
         let new = {
             let (batch, library) = (batch.clone(), library.clone());
-            choice("new", "New playlist…".into(), Glyph::Plus, cx).on_click(move |_, window, cx| {
-                window.close_dialog(cx);
-                playlist_dialog::open(Subject::New(batch.clone()), library.clone(), window, cx);
-            })
+            choice("new", t!("New playlist…").into(), Glyph::Plus, cx).on_click(
+                move |_, window, cx| {
+                    window.close_dialog(cx);
+                    playlist_dialog::open(Subject::New(batch.clone()), library.clone(), window, cx);
+                },
+            )
         };
         let playlists: Vec<_> = library.read(cx).open_playlists().cloned().collect();
         let playlists = playlists.into_iter().map(|playlist| {
@@ -42,7 +44,7 @@ pub fn open(batch: Batch, library: Entity<Library>, window: &mut Window, cx: &mu
             })
         });
         dialog
-            .title("Add to playlist")
+            .title(t!("Add to playlist"))
             .w(WIDTH)
             .centered()
             .p_5()

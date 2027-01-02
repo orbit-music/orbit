@@ -49,12 +49,12 @@ impl SignIn {
                 vec!["streaming"],
             )
             .with_custom_message(&page(
-                "You can go back to Orbit Music",
-                "Spotify has sent your sign-in over. This tab can be closed.",
+                t!("You can go back to Orbit Music"),
+                t!("Spotify has sent your sign-in over. This tab can be closed."),
             ))
             .with_refusal_message(&page(
-                "You are not signed in",
-                "Spotify did not get your permission. Go back to Orbit Music to try again.",
+                t!("You are not signed in"),
+                t!("Spotify did not get your permission. Go back to Orbit Music to try again."),
             ))
             .build()?;
             Ok(Self(client.begin().await?))

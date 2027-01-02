@@ -71,13 +71,13 @@ impl Library {
                     cx.emit(Open(playlist));
                 } else {
                     let this = cx.entity();
-                    let text = format!("Added to “{}”", playlist.name);
+                    let text = t!("Added to “{name}”", name = playlist.name);
                     say_with_undo(text, cx, move |cx| {
                         this.update(cx, |this, cx| drop(this.drop_playlist(&playlist, cx)));
                     });
                 }
             }
-            Err(error) => refuse("Couldn't create the playlist", &error, cx),
+            Err(error) => refuse(t!("Couldn't create the playlist"), &error, cx),
         };
         if local::keeps_library(cx) {
             let made = local::change(cx, |local| local.make(name, songs));
@@ -151,13 +151,13 @@ impl Library {
     ) {
         let (songs, added) = match added {
             Ok(added) => added,
-            Err(error) => return refuse("Couldn't add to the playlist", &error, cx),
+            Err(error) => return refuse(t!("Couldn't add to the playlist"), &error, cx),
         };
         let name = &playlist.name;
         let text = match added {
-            0 => format!("Already in “{name}”"),
-            1 => format!("Added to “{name}”"),
-            count => format!("Added {count} songs to “{name}”"),
+            0 => t!("Already in “{name}”", name),
+            1 => t!("Added to “{name}”", name),
+            count => t!("Added {count} songs to “{name}”", count, name),
         };
         // They are at the end.
         let (before, new) = songs.split_at(songs.len().saturating_sub(added));
@@ -190,7 +190,7 @@ impl Library {
         let restore = |local: &mut local::Local| local.restore_songs(&playlist.uri, kept);
         match local::change(cx, restore) {
             Ok(()) => self.show_songs(playlist, songs, cx),
-            Err(error) => refuse("Couldn't undo that", &error, cx),
+            Err(error) => refuse(t!("Couldn't undo that"), &error, cx),
         }
     }
 
@@ -217,7 +217,7 @@ impl Library {
                         Some(version.of(now).into())
                     }
                     Err(error) => {
-                        refuse("Couldn't undo that", &error, cx);
+                        refuse(t!("Couldn't undo that"), &error, cx);
                         before
                     }
                 };
@@ -246,7 +246,7 @@ impl Library {
         let left: Arc<[String]> = left.into();
         let local = local::get(cx);
         let only_here = local.is_made(&playlist.uri) || local.was_added(&playlist.uri, &song);
-        let text = format!("Removed from “{}”", playlist.name);
+        let text = t!("Removed from “{name}”", name = playlist.name);
         let (this, known, before_that) = (cx.entity(), playlist.clone(), songs.clone());
         if only_here || local::keeps_library(cx) {
             let kept = local.keep_songs(&playlist.uri);
@@ -263,7 +263,7 @@ impl Library {
                         });
                     });
                 }
-                Err(error) => refuse("Couldn't remove the song", &error, cx),
+                Err(error) => refuse(t!("Couldn't remove the song"), &error, cx),
             }
             return;
         }
@@ -292,7 +292,7 @@ impl Library {
                 let songs = match removed {
                     Ok(left) => local::get(cx).version(&playlist.uri).of(left).into(),
                     Err(error) => {
-                        refuse("Couldn't remove the song", &error, cx);
+                        refuse(t!("Couldn't remove the song"), &error, cx);
                         songs
                     }
                 };
@@ -312,7 +312,7 @@ impl Library {
             let shown = name.as_str().into();
             match local::change(cx, |local| local.rename(&playlist.uri, name)) {
                 Ok(()) => self.show_name(playlist, shown, cx),
-                Err(error) => refuse("Couldn't rename the playlist", &error, cx),
+                Err(error) => refuse(t!("Couldn't rename the playlist"), &error, cx),
             }
             return;
         }
@@ -324,7 +324,7 @@ impl Library {
                 Ok(()) => this.told(cx, |local| local.told_name(&playlist.uri)),
                 Err(error) => {
                     this.show_name(&playlist, playlist.name.clone(), cx);
-                    refuse("Couldn't rename the playlist", &error, cx);
+                    refuse(t!("Couldn't rename the playlist"), &error, cx);
                 }
             },
             cx,
@@ -380,7 +380,7 @@ impl Library {
     ) {
         let cover = match changed {
             Ok(cover) => cover,
-            Err(error) => return refuse("Couldn't change the cover", &error, cx),
+            Err(error) => return refuse(t!("Couldn't change the cover"), &error, cx),
         };
         self.made_covers.remove(&playlist.uri);
         if let Some(shown) = self.playlist_mut(playlist) {
@@ -405,7 +405,7 @@ impl Library {
                     self.put_back(playlist.clone(), 1);
                     say_saved(playlist.clone(), cx);
                 }
-                Err(error) => refuse("Couldn't save the playlist", &error, cx),
+                Err(error) => refuse(t!("Couldn't save the playlist"), &error, cx),
             }
             cx.notify();
             return;
@@ -424,7 +424,7 @@ impl Library {
                 }
                 Err(error) => {
                     this.take_out(&playlist);
-                    refuse("Couldn't save the playlist", &error, cx);
+                    refuse(t!("Couldn't save the playlist"), &error, cx);
                 }
             },
             cx,
@@ -438,9 +438,9 @@ impl Library {
         };
         let name = &playlist.name;
         let text = if playlist.rights.details {
-            format!("Deleted “{name}”")
+            t!("Deleted “{name}”", name)
         } else {
-            format!("Removed “{name}”")
+            t!("Removed “{name}”", name)
         };
         let this = cx.entity();
         say_with_undo(text, cx, move |cx| {
@@ -453,7 +453,7 @@ impl Library {
         let stays_here = local::keeps_library(cx) || local::get(cx).is_only_here(&playlist.uri);
         let copy = local::copy(&playlist.uri, cx);
         if stays_here && let Err(error) = local::change(cx, |local| local.take_out(&playlist.uri)) {
-            refuse("Couldn't remove the playlist", &error, cx);
+            refuse(t!("Couldn't remove the playlist"), &error, cx);
             return None;
         }
         let (ix, playlist) = self.take_out(playlist)?;
@@ -474,7 +474,7 @@ impl Library {
                 move |this, removed, cx| {
                     if let Err(error) = removed {
                         this.put_back(playlist, ix);
-                        refuse("Couldn't remove the playlist", &error, cx);
+                        refuse(t!("Couldn't remove the playlist"), &error, cx);
                     }
                 },
                 cx,
@@ -503,7 +503,7 @@ impl Library {
                 None => local::change(cx, |local| local.save(&playlist)),
             };
             if let Err(error) = brought {
-                return refuse("Couldn't undo that", &error, cx);
+                return refuse(t!("Couldn't undo that"), &error, cx);
             }
             self.put_back(playlist, ix);
             cx.notify();
@@ -517,7 +517,7 @@ impl Library {
             move |this, saved, cx| {
                 if let Err(error) = saved {
                     this.take_out(&playlist);
-                    refuse("Couldn't undo that", &error, cx);
+                    refuse(t!("Couldn't undo that"), &error, cx);
                 }
             },
             cx,
@@ -619,7 +619,7 @@ impl Library {
 
 fn say_saved(playlist: Collection, cx: &mut Context<Library>) {
     let this = cx.entity();
-    say_with_undo("Saved to your library", cx, move |cx| {
+    say_with_undo(t!("Saved to your library"), cx, move |cx| {
         this.update(cx, |this, cx| drop(this.drop_playlist(&playlist, cx)));
     });
 }

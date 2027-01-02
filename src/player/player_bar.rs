@@ -161,30 +161,32 @@ impl PlayerBar {
         let refused = |track: &Track| library.was_refused(track.uri());
         let (title, detail): (SharedString, SharedString) = match playback.track() {
             Some(track) if refused(track) => {
-                let detail = "Spotify didn't save that. Try again.";
+                let detail = t!("Spotify didn't save that. Try again.");
                 (track.title.clone(), detail.into())
             }
-            Some(track) if playback.is_loading() => (track.title.clone(), "Loading…".into()),
+            Some(track) if playback.is_loading() => (track.title.clone(), t!("Loading…").into()),
             Some(track) => (track.title.clone(), track.artist.clone()),
-            None if playback.is_starting() => ("Starting…".into(), "Getting your music".into()),
+            None if playback.is_starting() => {
+                (t!("Starting…").into(), t!("Getting your music").into())
+            }
             None if let Some(problem) = playback.problem() => {
-                ("Couldn't play the music".into(), problem.into())
+                (t!("Couldn't play the music").into(), problem.into())
             }
             None if let Some(share) = playback.preparing().filter(|_| needs_setup) => {
                 let detail = match (share * 100.) as u32 {
-                    0 => "Starting…".into(),
-                    100 => "Almost done…".into(),
-                    percent => format!("{percent}% downloaded").into(),
+                    0 => t!("Starting…").into(),
+                    100 => t!("Almost done…").into(),
+                    percent => t!("{percent}% downloaded", percent).into(),
                 };
-                ("Getting ready to play".into(), detail)
+                (t!("Getting ready to play").into(), detail)
             }
             None if needs_setup => (
-                "Almost ready".into(),
+                t!("Almost ready").into(),
                 Obstacle::NeedsDownloader.explanation().into(),
             ),
             None if playback.obstacle() == Some(Obstacle::NeedsPremium) => (
-                "Spotify needs Premium to play".into(),
-                "You can use YouTube instead".into(),
+                t!("Spotify needs Premium to play").into(),
+                t!("You can use YouTube instead").into(),
             ),
             // Other pages say how to begin. Only the place for the cover is left.
             None => return h_flex().flex_1().min_w_0().child(cover(None, cx)),
@@ -265,29 +267,34 @@ impl PlayerBar {
         let uri = track.map(|track| track.uri().to_string());
         let connected = self.library.read(cx).is_connected();
         let library = self.library.clone();
-        icon_button("add-to-playlist", Glyph::ListPlus, "Add to playlist", cx)
-            .disabled(uri.is_none() || !connected)
-            .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, cx| {
-                let batch = Batch::Songs(uri.clone().into_iter().collect());
-                playlist_items(menu, &batch, &library, cx)
-            })
+        icon_button(
+            "add-to-playlist",
+            Glyph::ListPlus,
+            t!("Add to playlist"),
+            cx,
+        )
+        .disabled(uri.is_none() || !connected)
+        .dropdown_menu_with_anchor(Anchor::BottomLeft, move |menu, _, cx| {
+            let batch = Batch::Songs(uri.clone().into_iter().collect());
+            playlist_items(menu, &batch, &library, cx)
+        })
     }
 
     fn render_transport(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let playback = self.playback.read(cx);
         let (play_glyph, play_label) = if playback.is_playing() {
-            (Glyph::Pause, "Pause")
+            (Glyph::Pause, t!("Pause"))
         } else if playback.track().is_none() && playback.can_toggle_play() {
-            (Glyph::Play, "Play your liked songs")
+            (Glyph::Play, t!("Play your liked songs"))
         } else {
-            (Glyph::Play, "Play")
+            (Glyph::Play, t!("Play"))
         };
         let (can_play, has_track) = (playback.can_toggle_play(), playback.track().is_some());
         let repeat = playback.repeat();
         let (repeat_glyph, repeat_label) = match repeat {
-            Repeat::Off => (Glyph::Repeat, "Repeat: off"),
-            Repeat::All => (Glyph::Repeat, "Repeat: all"),
-            Repeat::One => (Glyph::RepeatOne, "Repeat: one"),
+            Repeat::Off => (Glyph::Repeat, t!("Repeat: off")),
+            Repeat::All => (Glyph::Repeat, t!("Repeat: all")),
+            Repeat::One => (Glyph::RepeatOne, t!("Repeat: one")),
         };
         h_flex()
             .flex_none()
@@ -296,7 +303,7 @@ impl PlayerBar {
                 icon_toggle(
                     "shuffle",
                     Glyph::Shuffle,
-                    "Shuffle",
+                    t!("Shuffle"),
                     playback.is_shuffled(),
                     cx,
                 )
@@ -305,9 +312,9 @@ impl PlayerBar {
                 })),
             )
             .child(
-                icon_button("previous", Glyph::SkipBack, "Previous", cx)
+                icon_button("previous", Glyph::SkipBack, t!("Previous"), cx)
                     .disabled(!has_track)
-                    .tooltip_with_action("Previous", &PreviousTrack, None)
+                    .tooltip_with_action(t!("Previous"), &PreviousTrack, None)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.update_playback(cx, Playback::previous);
                     })),
@@ -337,9 +344,9 @@ impl PlayerBar {
                     })),
             )
             .child(
-                icon_button("next", Glyph::SkipForward, "Next", cx)
+                icon_button("next", Glyph::SkipForward, t!("Next"), cx)
                     .disabled(!has_track)
-                    .tooltip_with_action("Next", &NextTrack, None)
+                    .tooltip_with_action(t!("Next"), &NextTrack, None)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.update_playback(cx, Playback::next);
                     })),
@@ -369,9 +376,9 @@ impl PlayerBar {
             Glyph::VolumeHigh
         };
         let mute_label = if playback.is_muted() {
-            "Unmute"
+            t!("Unmute")
         } else {
-            "Mute"
+            t!("Mute")
         };
         let time = format!(
             "{} / {}",
@@ -394,15 +401,21 @@ impl PlayerBar {
                     .child(time),
             )
             .child(
-                icon_toggle("lyrics", Glyph::MicVocal, "Lyrics", self.lyrics_open, cx)
-                    .tooltip_with_action("Lyrics", &ToggleLyrics, None)
-                    .on_click(|_, window, cx| {
-                        window.dispatch_action(Box::new(ToggleLyrics), cx);
-                    }),
+                icon_toggle(
+                    "lyrics",
+                    Glyph::MicVocal,
+                    t!("Lyrics"),
+                    self.lyrics_open,
+                    cx,
+                )
+                .tooltip_with_action(t!("Lyrics"), &ToggleLyrics, None)
+                .on_click(|_, window, cx| {
+                    window.dispatch_action(Box::new(ToggleLyrics), cx);
+                }),
             )
             .child(
-                icon_toggle("queue", Glyph::ListMusic, "Queue", self.queue_open, cx)
-                    .tooltip_with_action("Queue", &ToggleQueue, None)
+                icon_toggle("queue", Glyph::ListMusic, t!("Queue"), self.queue_open, cx)
+                    .tooltip_with_action(t!("Queue"), &ToggleQueue, None)
                     .on_click(|_, window, cx| {
                         window.dispatch_action(Box::new(ToggleQueue), cx);
                     }),
@@ -421,10 +434,10 @@ impl PlayerBar {
                     .flex_1()
                     .min_w(px(52.))
                     .max_w(px(92.))
-                    .child(Slider::new(&self.volume).accessibility_label("Volume")),
+                    .child(Slider::new(&self.volume).accessibility_label(t!("Volume"))),
             )
             .child(
-                icon_button("fullscreen", Glyph::Maximize, "Full screen", cx)
+                icon_button("fullscreen", Glyph::Maximize, t!("Full screen"), cx)
                     .ml_2()
                     .on_click(|_, window, _| window.toggle_fullscreen()),
             )

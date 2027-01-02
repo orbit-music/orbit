@@ -19,6 +19,7 @@ use gpui_kit::{
 
 use super::recent::Recent;
 use crate::{
+    language::{Language, translate},
     library::{
         CARD_PADDING, CollectionMenu, Library, OUT_OF_REACH, Open, SongMenu, card, columns,
         head_start, message, say_with_undo, song_album, song_cover, song_length, song_like,
@@ -60,6 +61,8 @@ pub struct SearchPage {
     searching: Task<()>,
     /// The width for cards, once it has been laid out.
     width: Pixels,
+    /// What the hint in the field is in.
+    language: Language,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -89,11 +92,11 @@ impl Tab {
 
     fn label(self) -> &'static str {
         match self {
-            Tab::All => "All",
-            Tab::Songs => "Songs",
-            Tab::Artists => "Artists",
-            Tab::Albums => "Albums",
-            Tab::Playlists => "Playlists",
+            Tab::All => t!("All"),
+            Tab::Songs => t!("Songs"),
+            Tab::Artists => t!("Artists"),
+            Tab::Albums => t!("Albums"),
+            Tab::Playlists => t!("Playlists"),
         }
     }
 
@@ -124,9 +127,7 @@ impl SearchPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let field = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Songs, artists, albums, or playlists")
-        });
+        let field = cx.new(|cx| InputState::new(window, cx).placeholder(hint()));
         cx.subscribe(&field, |this, field, event, cx| match event {
             InputEvent::Change => {
                 let text = field.read(cx).value().trim().to_owned();
@@ -168,6 +169,7 @@ impl SearchPage {
             tab: Tab::All,
             searching: Task::ready(()),
             width: px(0.),
+            language: Language::current(),
         };
         this.follow_person(cx);
         this
@@ -232,9 +234,9 @@ impl SearchPage {
     pub fn ask_to_clear_recent(this: &Entity<Self>, window: &mut Window, cx: &mut App) {
         let this = this.clone();
         Warning {
-            title: "Clear your recent searches?".into(),
-            detail: "They no longer show up below the search bar.".into(),
-            action: "Clear",
+            title: t!("Clear your recent searches?").into(),
+            detail: t!("They no longer show up below the search bar.").into(),
+            action: t!("Clear"),
             harmful: true,
         }
         .open(window, cx, move |_, cx| this.update(cx, Self::clear_recent));
@@ -245,7 +247,7 @@ impl SearchPage {
         cx.notify();
         let this = cx.weak_entity();
         self.library.update(cx, |_, cx| {
-            say_with_undo("Recent searches cleared", cx, move |cx| {
+            say_with_undo(t!("Recent searches cleared"), cx, move |cx| {
                 let _ = this.update(cx, |this, cx| {
                     this.recent.restore(cleared);
                     cx.notify();
@@ -325,7 +327,7 @@ impl SearchPage {
             .size(px(18.))
             .text_color(cx.theme().muted_foreground);
         Input::new(&self.field)
-            .aria_label("Search")
+            .aria_label(t!("Search"))
             .large()
             .max_w(FIELD_WIDTH)
             .px_4()
@@ -353,11 +355,11 @@ impl SearchPage {
     fn render_contents(&self, cx: &mut Context<Self>) -> AnyElement {
         if !self.library.read(cx).is_connected() {
             let text = if self.library.read(cx).is_connecting() {
-                "Connecting to Spotify…"
+                t!("Connecting to Spotify…")
             } else if self.library.read(cx).is_out_of_reach() {
-                OUT_OF_REACH
+                translate(OUT_OF_REACH)
             } else {
-                "Sign in with Spotify to search"
+                t!("Sign in with Spotify to search")
             };
             return message(text, cx).into_any_element();
         }
@@ -366,12 +368,12 @@ impl SearchPage {
             let text = if self.is_recent_shown() {
                 ""
             } else {
-                "Find something to listen to"
+                t!("Find something to listen to")
             };
             return message(text, cx).into_any_element();
         }
         if self.status == Status::Failed {
-            return message("Couldn't search Spotify", cx)
+            return message(t!("Couldn't search Spotify"), cx)
                 .child(try_again(cx.listener(|this, _, _, cx| this.retry(cx))))
                 .into_any_element();
         }
@@ -381,7 +383,7 @@ impl SearchPage {
             Some(found) if self.tab.is_empty(found) => {
                 let text = match self.status {
                     Status::Searching => "".into(),
-                    _ => format!("Nothing found for “{}”", self.text),
+                    _ => t!("Nothing found for “{text}”", text = self.text),
                 };
                 message(text, cx).into_any_element()
             }
@@ -446,13 +448,13 @@ impl SearchPage {
                     .text_xs()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme.muted_foreground)
-                    .child("Recent searches"),
+                    .child(t!("Recent searches")),
             )
             .child(
                 Button::new("clear-recent")
                     .ghost()
                     .small()
-                    .label("Clear")
+                    .label(t!("Clear"))
                     .on_click(cx.listener(|this, _, _, cx| this.clear_recent(cx))),
             );
         let rows = self.recent.searches().iter().enumerate();
@@ -494,7 +496,7 @@ impl SearchPage {
         let theme = cx.theme();
         let is_picked = self.picked == Some(ix);
         let (again, removed) = (text.clone(), text.clone());
-        let remove = icon_button("forget-search", Glyph::Close, "Remove", cx).on_click(
+        let remove = icon_button("forget-search", Glyph::Close, t!("Remove"), cx).on_click(
             cx.listener(move |this, _, _, cx| {
                 // The row would search for it.
                 cx.stop_propagation();
@@ -503,7 +505,7 @@ impl SearchPage {
             }),
         );
         Pressable::new(("recent", ix))
-            .accessibility_label(format!("Search for {text} again"))
+            .accessibility_label(t!("Search for {text} again", text))
             .on_any_mouse_down(|_, window, _| window.prevent_default())
             .flex()
             .flex_none()
@@ -646,8 +648,18 @@ impl SearchPage {
     }
 }
 
+/// What can be searched for.
+fn hint() -> &'static str {
+    t!("Songs, artists, albums, or playlists")
+}
+
 impl Render for SearchPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let language = Language::current();
+        if std::mem::replace(&mut self.language, language) != language {
+            self.field
+                .update(cx, |field, cx| field.set_placeholder(hint(), window, cx));
+        }
         v_flex()
             .size_full()
             .pt_8()
@@ -657,7 +669,7 @@ impl Render for SearchPage {
                     .px_8()
                     .pb_4()
                     .gap_4()
-                    .child(heading("Search"))
+                    .child(heading(t!("Search")))
                     .child(self.render_search(window, cx))
                     .when(self.found.is_some(), |this| {
                         this.child(self.render_tabs(cx))

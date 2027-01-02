@@ -21,6 +21,7 @@ use super::{
     menus::CollectionMenu,
 };
 use crate::{
+    language::translate,
     player::Playback,
     spotify::Collection,
     ui::{fade_in, heading, pulse, track_width},
@@ -51,9 +52,9 @@ impl Tab {
 
     fn label(self) -> &'static str {
         match self {
-            Tab::Playlists => "Playlists",
-            Tab::Albums => "Albums",
-            Tab::Artists => "Artists",
+            Tab::Playlists => t!("Playlists"),
+            Tab::Albums => t!("Albums"),
+            Tab::Artists => t!("Artists"),
         }
     }
 
@@ -67,9 +68,9 @@ impl Tab {
 
     fn when_empty(self) -> &'static str {
         match self {
-            Tab::Playlists => "Playlists you make or save on Spotify show up here",
-            Tab::Albums => "Albums you save on Spotify show up here",
-            Tab::Artists => "Artists you follow show up here",
+            Tab::Playlists => t!("Playlists you make or save on Spotify show up here"),
+            Tab::Albums => t!("Albums you save on Spotify show up here"),
+            Tab::Artists => t!("Artists you follow show up here"),
         }
     }
 }
@@ -117,13 +118,13 @@ impl LibraryPage {
             return pulse("library-loading", self.render_skeleton(cx)).into_any_element();
         }
         if !library.is_connected() {
-            let text = "Sign in with Spotify to see your library";
+            let text = t!("Sign in with Spotify to see your library");
             return sign_in_first(text, &self.library, cx).into_any_element();
         }
         match shelf {
             // Handled above.
             Shelf::Loading => div().into_any_element(),
-            Shelf::Failed => message("Couldn't load this part of your library", cx)
+            Shelf::Failed => message(t!("Couldn't load this part of your library"), cx)
                 .child(try_again(cx.listener(|this, _, _, cx| {
                     this.library.update(cx, Library::load);
                 })))
@@ -200,7 +201,7 @@ impl Render for LibraryPage {
                     .px_8()
                     .pb_4()
                     .gap_4()
-                    .child(heading("Library"))
+                    .child(heading(t!("Library")))
                     .child(self.render_tabs(cx)),
             )
             .child(
@@ -222,14 +223,14 @@ impl Render for LibraryPage {
 }
 
 /// What pages say without a connection.
-pub const OUT_OF_REACH: &str = "Can't reach Spotify. Check your internet connection.";
+pub const OUT_OF_REACH: &str = text!("Can't reach Spotify. Check your internet connection.");
 
 /// Says why there is nothing to see before someone is signed in, which is `text` unless it is about
 /// to happen or cannot.
 pub fn sign_in_first(text: &'static str, library: &Entity<Library>, cx: &App) -> Div {
     let library = library.read(cx);
     if library.is_out_of_reach() {
-        message(OUT_OF_REACH, cx)
+        message(translate(OUT_OF_REACH), cx)
     } else if library.is_connecting() {
         message("", cx)
     } else {
@@ -254,6 +255,6 @@ pub fn try_again(
 ) -> Button {
     Button::new("try-again")
         .small()
-        .label("Try again")
+        .label(t!("Try again"))
         .on_click(on_click)
 }

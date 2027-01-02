@@ -208,9 +208,9 @@ impl QueuePanel {
 
     fn render_heading(&self, heading: Heading, cx: &mut Context<Self>) -> Div {
         let label = match heading {
-            Heading::Now => "Now playing",
-            Heading::Queued => "Next in queue",
-            Heading::Upcoming => "Next up",
+            Heading::Now => t!("Now playing"),
+            Heading::Queued => t!("Next in queue"),
+            Heading::Upcoming => t!("Next up"),
         };
         h_flex()
             .w_full()
@@ -232,7 +232,7 @@ impl QueuePanel {
                     Button::new("clear-queue")
                         .ghost()
                         .small()
-                        .label("Clear")
+                        .label(t!("Clear"))
                         .mb(px(4.))
                         .on_click(cx.listener(|this, _, window, cx| {
                             ask_to_clear_queue(&this.library, &this.playback, window, cx);
@@ -271,7 +271,7 @@ impl QueuePanel {
                 Some(song) => song_names(song, &self.library, cx),
                 None if details.is_some() => div()
                     .text_color(cx.theme().muted_foreground)
-                    .child("No longer on Spotify"),
+                    .child(t!("No longer on Spotify")),
                 None => names_skeleton(cx),
             });
         let contents = match row {
@@ -291,7 +291,7 @@ impl QueuePanel {
         cx: &mut Context<Self>,
     ) -> Pressable {
         let line = cx.theme().foreground;
-        let title = song.map_or("Song".into(), |song| SharedString::from(&song.title));
+        let title = song.map_or(t!("Song").into(), |song| SharedString::from(&song.title));
         row.on_drag(Dragged { ix, title }, |dragged, _, _, cx| {
             cx.new(|_| dragged.clone())
         })
@@ -314,7 +314,7 @@ impl QueuePanel {
                 .opacity(0.)
                 .group_hover(SONG_ROW, |style| style.opacity(1.))
                 .child(
-                    icon_button("unqueue", Glyph::Close, "Remove from the queue", cx).on_click(
+                    icon_button("unqueue", Glyph::Close, t!("Remove from the queue"), cx).on_click(
                         cx.listener(move |this, _, _, cx| {
                             // The row would play the song.
                             cx.stop_propagation();
@@ -337,13 +337,11 @@ impl QueuePanel {
             .child(
                 div()
                     .font_weight(FontWeight::MEDIUM)
-                    .child("Nothing here yet"),
+                    .child(t!("Nothing here yet")),
             )
-            .child(
-                div()
-                    .text_color(cx.theme().muted_foreground)
-                    .child("Play something, or right-click a song to add it to the queue."),
-            )
+            .child(div().text_color(cx.theme().muted_foreground).child(t!(
+                "Play something, or right-click a song to add it to the queue."
+            )))
     }
 }
 
@@ -375,11 +373,11 @@ impl Render for QueuePanel {
                         div()
                             .text_base()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("Queue"),
+                            .child(t!("Queue")),
                     )
                     .child(
-                        icon_button("close-queue", Glyph::Close, "Close", cx)
-                            .tooltip_with_action("Close", &ToggleQueue, None)
+                        icon_button("close-queue", Glyph::Close, t!("Close"), cx)
+                            .tooltip_with_action(t!("Close"), &ToggleQueue, None)
                             .on_click(|_, window, cx| {
                                 window.dispatch_action(Box::new(ToggleQueue), cx);
                             }),

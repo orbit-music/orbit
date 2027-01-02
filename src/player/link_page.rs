@@ -89,8 +89,8 @@ impl EventEmitter<Back> for LinkPage {}
 impl Slides {
     fn label(self) -> &'static str {
         match self {
-            Self::Volume => "Volume",
-            Self::Timing => "Timing",
+            Self::Volume => t!("Volume"),
+            Self::Timing => t!("Timing"),
         }
     }
 }
@@ -181,12 +181,12 @@ impl LinkPage {
     /// What it does right now, in a few words.
     pub fn state(&self) -> SharedString {
         if self.calibration.is_some() {
-            return "Calibrating".into();
+            return t!("Calibrating").into();
         }
         match linked().map(|group| connected_members(&group)) {
-            Some(1) => "On 1 speaker".into(),
-            Some(count) => format!("On {count} speakers").into(),
-            None => "Play on several at once".into(),
+            Some(1) => t!("On 1 speaker").into(),
+            Some(count) => t!("On {count} speakers", count).into(),
+            None => t!("Play on several at once").into(),
         }
     }
 
@@ -251,7 +251,7 @@ impl LinkPage {
                     }
                     Err(error) => {
                         log::warn!("Could not link the speakers: {error}");
-                        this.problem = Some("Could not connect to the speakers.");
+                        this.problem = Some(t!("Could not connect to the speakers."));
                     }
                 }
                 this.stop(cx);
@@ -275,12 +275,12 @@ impl LinkPage {
             Err(problem) => {
                 self.problem = match problem {
                     CalibrationProblem::NoMicrophone => {
-                        Some("No microphone found. You can set the timing yourself.")
+                        Some(t!("No microphone found. You can set the timing yourself."))
                     }
-                    CalibrationProblem::NotAllowed => Some(
+                    CalibrationProblem::NotAllowed => Some(t!(
                         "Orbit may not use the microphone. Allow it in the system settings, or set \
-                         the timing yourself.",
-                    ),
+                         the timing yourself."
+                    )),
                     CalibrationProblem::Stopped => None,
                 };
                 Vec::new()
@@ -470,7 +470,7 @@ impl LinkPage {
             let is_chosen = speaker(settings, name).is_some();
             return pressable_row(format!("link-{name}"), ROW, cx)
                 .accessibility_label(if is_chosen {
-                    format!("{name}, chosen").into()
+                    t!("{name}, chosen", name).into()
                 } else {
                     name.clone()
                 })
@@ -507,9 +507,10 @@ impl LinkPage {
         };
         let end = match slider {
             _ if !member.is_connected => None,
-            Some((slides, slider)) => {
-                Some(wide(slider, format!("{} of {name}", slides.label())).into_any_element())
-            }
+            Some((slides, slider)) => Some(
+                wide(slider, t!("{what} of {name}", what = slides.label(), name))
+                    .into_any_element(),
+            ),
             None => Some(sides(name, cx).into_any_element()),
         };
         row_place()
@@ -525,9 +526,9 @@ impl LinkPage {
         let detail = if is_same {
             format!("{volume}%").into()
         } else {
-            "Mixed".into()
+            t!("Mixed").into()
         };
-        let label = "All speakers".into();
+        let label = t!("All speakers").into();
         Some(
             row_place()
                 .child(line(
@@ -538,23 +539,23 @@ impl LinkPage {
                     false,
                     cx,
                 ))
-                .child(wide(slider, "Volume of all speakers")),
+                .child(wide(slider, t!("Volume of all speakers"))),
         )
     }
 
     /// What the person should know about a linked speaker.
     fn note(&self, member: &Member) -> Option<&'static str> {
         if !member.is_connected {
-            return Some("Not connected");
+            return Some(t!("Not connected"));
         }
         if member.came_back {
-            return Some("Calibrate again");
+            return Some(t!("Calibrate again"));
         }
         let (_, heard) = self.heard.iter().find(|(name, _)| *name == member.name)?;
         match heard {
             Heard::After(_) => None,
-            Heard::Muted => Some("Was muted"),
-            Heard::Not => Some("Not heard"),
+            Heard::Muted => Some(t!("Was muted")),
+            Heard::Not => Some(t!("Not heard")),
         }
     }
 }
@@ -586,17 +587,17 @@ impl Render for LinkPage {
         let button = if is_calibrating {
             Button::new("link-cancel")
                 .secondary()
-                .label("Cancel")
+                .label(t!("Cancel"))
                 .on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
         } else if is_playing {
             Button::new("link-off")
                 .secondary()
-                .label("Turn off")
+                .label(t!("Turn off"))
                 .on_click(cx.listener(|this, _, _, cx| this.turn_off(cx)))
         } else {
             Button::new("link-start")
                 .primary()
-                .label("Start")
+                .label(t!("Start"))
                 .disabled(self.chosen(cx).len() < 2)
                 .on_click(cx.listener(|this, _, _, cx| this.calibrate(cx)))
         };
@@ -605,7 +606,7 @@ impl Render for LinkPage {
             .pb_1()
             .gap_1()
             .child(
-                icon_button("link-back", Glyph::ArrowLeft, "Back", cx)
+                icon_button("link-back", Glyph::ArrowLeft, t!("Back"), cx)
                     .small()
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(Back))),
             )
@@ -619,7 +620,7 @@ impl Render for LinkPage {
                 this.child(button("link-volume", Glyph::VolumeHigh, Slides::Volume))
                     .child(button("link-timing", Glyph::Sliders, Slides::Timing))
                     .child(
-                        icon_button("link-again", Glyph::Refresh, "Calibrate again", cx)
+                        icon_button("link-again", Glyph::Refresh, t!("Calibrate again"), cx)
                             .small()
                             .on_click(cx.listener(|this, _, _, cx| this.calibrate(cx))),
                     )
@@ -704,8 +705,8 @@ fn timing(later: f32) -> SharedString {
     let much = later.abs().round();
     match later {
         _ if much == 0. => "0 ms".into(),
-        later if later > 0. => format!("{much} ms later").into(),
-        _ => format!("{much} ms sooner").into(),
+        later if later > 0. => t!("{count} ms later", count = much).into(),
+        _ => t!("{count} ms sooner", count = much).into(),
     }
 }
 
@@ -714,9 +715,9 @@ fn sides(name: &SharedString, cx: &App) -> Div {
     let theme = cx.theme();
     let chosen = speaker(settings::get(cx), name).map_or(Side::Both, |speaker| speaker.side);
     let all = [
-        (Side::Left, "L", "Left"),
-        (Side::Both, "Both", "Both sides"),
-        (Side::Right, "R", "Right"),
+        (Side::Left, t!("L"), t!("Left")),
+        (Side::Both, t!("Both"), t!("Both sides")),
+        (Side::Right, t!("R"), t!("Right")),
     ];
     h_flex()
         .flex_none()
@@ -729,7 +730,7 @@ fn sides(name: &SharedString, cx: &App) -> Div {
             let name = name.to_string();
             Pressable::new(SharedString::from(format!("{label}-{name}")))
                 .accessibility_label(if is_chosen {
-                    format!("{name}: {label}, chosen")
+                    t!("{name}, chosen", name = format!("{name}: {label}"))
                 } else {
                     format!("{name}: {label}")
                 })

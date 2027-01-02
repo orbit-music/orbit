@@ -15,6 +15,7 @@ use serde_json::{Map, Value};
 
 use crate::{
     config,
+    language::Language,
     spotify::{BANDS, Levels, MusicSource, Sound, SoundQuality, Speaker},
     theme::{self, Appearance, Color, Palette, Part, fonts},
 };
@@ -54,6 +55,8 @@ pub struct Settings {
     /// Where the audio comes from. Left out, that depends on your account.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub music_from: Option<MusicSource>,
+    /// The language of the app.
+    pub language: Language,
     /// Whether your library on Spotify is loaded. Otherwise, the library here is only what you add to
     /// it in the app, and Spotify does not hear of it.
     pub sync_library: bool,
@@ -124,11 +127,11 @@ impl SwipeAction {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Queue => "Add to queue",
-            Self::PlayNext => "Play next",
-            Self::Like => "Like",
-            Self::AddToPlaylist => "Add to playlist",
-            Self::Nothing => "Nothing",
+            Self::Queue => t!("Add to queue"),
+            Self::PlayNext => t!("Play next"),
+            Self::Like => t!("Like"),
+            Self::AddToPlaylist => t!("Add to playlist"),
+            Self::Nothing => t!("Nothing"),
         }
     }
 }
@@ -146,6 +149,7 @@ impl Default for Settings {
             start_page: StartPage::Home,
             save_to_spotify: true,
             music_from: None,
+            language: Language::English,
             sync_library: true,
             saved_songs_gb: 1,
             pick_up_where_left_off: true,
@@ -276,8 +280,8 @@ impl Settings {
     pub fn copy_theme(&mut self) {
         let name = (1..)
             .map(|number| match number {
-                1 => "My theme".to_owned(),
-                _ => format!("My theme {number}"),
+                1 => t!("My theme").to_owned(),
+                _ => t!("My theme {number}", number),
             })
             .find(|name| !self.themes.contains_key(name))
             .expect("numbers do not run out");

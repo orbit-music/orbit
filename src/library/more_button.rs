@@ -30,7 +30,7 @@ pub fn row_end(
     let theme = cx.theme();
     let bright = theme.foreground;
     let button = Pressable::new("more")
-        .accessibility_label("More")
+        .accessibility_label(t!("More"))
         // Clicking must not take focus, or Space would press this instead of playing.
         .on_any_mouse_down(|_, window, _| window.prevent_default())
         .relative()

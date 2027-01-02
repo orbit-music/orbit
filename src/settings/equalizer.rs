@@ -24,7 +24,10 @@ use super::{
     group::row,
     store::{self, get, observe_in_view},
 };
-use crate::spotify::{BANDS, FREQUENCIES, Levels, MOST};
+use crate::{
+    language::translate,
+    spotify::{BANDS, FREQUENCIES, Levels, MOST},
+};
 
 const HEIGHT: Pixels = px(140.);
 const LABEL_HEIGHT: Pixels = px(16.);
@@ -43,15 +46,15 @@ const OPEN_HEIGHT: Pixels = px(192.);
 
 /// Levels to start from, by name.
 const PRESETS: [(&str, Levels); 9] = [
-    ("Flat", [0; BANDS]),
-    ("Acoustic", [3, 2, 0, 1, 2, 2]),
-    ("Bass boost", [6, 4, 1, 0, 0, 0]),
-    ("Electronic", [5, 3, 0, -1, 2, 4]),
-    ("Hip-hop", [5, 4, 1, -1, 1, 3]),
-    ("Pop", [-1, 1, 3, 3, 1, -1]),
-    ("Rock", [4, 2, -1, 0, 2, 4]),
-    ("Treble boost", [0, 0, 0, 1, 4, 6]),
-    ("Vocals", [-3, -1, 2, 4, 3, 0]),
+    (text!("Flat"), [0; BANDS]),
+    (text!("Acoustic"), [3, 2, 0, 1, 2, 2]),
+    (text!("Bass boost"), [6, 4, 1, 0, 0, 0]),
+    (text!("Electronic"), [5, 3, 0, -1, 2, 4]),
+    (text!("Hip-hop"), [5, 4, 1, -1, 1, 3]),
+    (text!("Pop"), [-1, 1, 3, 3, 1, -1]),
+    (text!("Rock"), [4, 2, -1, 0, 2, 4]),
+    (text!("Treble boost"), [0, 0, 0, 1, 4, 6]),
+    (text!("Vocals"), [-3, -1, 2, 4, 3, 0]),
 ];
 
 pub struct EqualizerPanel {
@@ -249,7 +252,7 @@ impl Render for EqualizerPanel {
         self.sync(window, cx);
         let is_on = get(cx).equalizer;
         let switch = Switch::new("equalizer")
-            .accessibility_label("Equalizer")
+            .accessibility_label(t!("Equalizer"))
             .checked(is_on)
             .on_change(cx.listener(|this, on, _, cx| {
                 this.follows = *on;
@@ -268,8 +271,8 @@ impl Render for EqualizerPanel {
         v_flex()
             .relative()
             .child(row(
-                "Equalizer",
-                "More or less bass, vocals, and treble",
+                t!("Equalizer"),
+                t!("More or less bass, vocals, and treble"),
                 controls,
                 cx,
             ))
@@ -287,20 +290,22 @@ impl Render for EqualizerPanel {
 
 fn preset_picker(levels: Levels) -> impl IntoElement {
     let chosen = PRESETS.iter().find(|(_, preset)| *preset == levels);
-    let name = chosen.map_or("Custom", |(name, _)| name);
+    let name = translate(chosen.map_or(text!("Custom"), |(name, _)| *name));
     Button::new("equalizer-preset")
         .secondary()
         .label(name)
-        .accessibility_label(format!("Equalizer preset: {name}"))
+        .accessibility_label(t!("Equalizer preset: {name}", name))
         .dropdown_caret(true)
         .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
             let menu = menu.check_side(Side::Right);
             PRESETS.into_iter().fold(menu, |menu, (name, preset)| {
-                menu.item(PopupMenuItem::new(name).checked(preset == levels).on_click(
-                    move |_, _, cx| {
-                        change(cx, |settings| settings.equalizer_levels = preset);
-                    },
-                ))
+                menu.item(
+                    PopupMenuItem::new(translate(name))
+                        .checked(preset == levels)
+                        .on_click(move |_, _, cx| {
+                            change(cx, |settings| settings.equalizer_levels = preset);
+                        }),
+                )
             })
         })
 }

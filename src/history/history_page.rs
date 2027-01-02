@@ -1,6 +1,6 @@
 use std::{ops::Range, sync::Arc};
 
-use chrono::{DateTime, Datelike, Local, NaiveDate, Timelike};
+use chrono::{DateTime, Datelike, Local, NaiveDate};
 use gpui_kit::{
     AnyElement, Context, Div, Entity, FontWeight, SharedString, UniformListScrollHandle, Window,
     component::{
@@ -17,6 +17,7 @@ use gpui_kit::{
 
 use super::{History, plays::Play};
 use crate::{
+    language,
     library::{
         Library, SongMenu, head_start, message, names_skeleton, row_end, sign_in_first, song_album,
         song_cover, song_like, song_names, song_row, try_again,
@@ -154,7 +155,7 @@ impl HistoryPage {
             None if details.is_some() => row.child(
                 div()
                     .text_color(cx.theme().muted_foreground)
-                    .child("No longer on Spotify"),
+                    .child(t!("No longer on Spotify")),
             ),
             None => row.child(names_skeleton(cx)),
         };
@@ -165,18 +166,18 @@ impl HistoryPage {
     fn render_contents(&self, cx: &mut Context<Self>) -> AnyElement {
         if !self.library.read(cx).is_connected() {
             return sign_in_first(
-                "Sign in with Spotify to see your history",
+                t!("Sign in with Spotify to see your history"),
                 &self.library,
                 cx,
             )
             .into_any_element();
         }
         if self.rows.is_empty() {
-            return message("Songs you play show up here", cx).into_any_element();
+            return message(t!("Songs you play show up here"), cx).into_any_element();
         }
         let history = self.history.read(cx);
         if history.has_failed() && history.songs().is_empty() {
-            return message("Couldn't load your history", cx)
+            return message(t!("Couldn't load your history"), cx)
                 .child(try_again(cx.listener(|this, _, _, cx| this.open(cx))))
                 .into_any_element();
         }
@@ -209,13 +210,13 @@ impl Render for HistoryPage {
                 h_flex()
                     .px_8()
                     .justify_between()
-                    .child(heading("History"))
+                    .child(heading(t!("History")))
                     .when(has_songs, |this| {
                         this.child(
                             Button::new("clear-history")
                                 .ghost()
                                 .small()
-                                .label("Clear")
+                                .label(t!("Clear"))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     History::ask_to_clear(&this.history, window, cx);
                                 })),
@@ -260,24 +261,18 @@ fn rows(plays: &[Play], today: NaiveDate) -> Vec<Row> {
 
 fn name(day: NaiveDate, today: NaiveDate) -> String {
     match (today - day).num_days() {
-        0 => "Today".into(),
-        1 => "Yesterday".into(),
-        2..7 => day.format("%A").to_string(),
-        _ if day.year() == today.year() => day.format("%B %-d").to_string(),
-        _ => day.format("%B %-d, %Y").to_string(),
+        0 => t!("Today").into(),
+        1 => t!("Yesterday").into(),
+        2..7 => language::weekday(day).into(),
+        _ if day.year() == today.year() => language::day(day),
+        _ => language::day_and_year(day),
     }
 }
 
 /// The time of day where the person is.
 fn time(at: i64) -> SharedString {
     let at = DateTime::from_timestamp(at, 0).unwrap_or_default();
-    clock(at.with_timezone(&Local).time()).into()
-}
-
-fn clock(time: impl Timelike) -> String {
-    let (is_afternoon, hour) = time.hour12();
-    let half = if is_afternoon { "PM" } else { "AM" };
-    format!("{hour}:{:02} {half}", time.minute())
+    language::clock(at.with_timezone(&Local).time()).into()
 }
 
 #[cfg(test)]
@@ -299,7 +294,8 @@ mod tests {
 
     #[test]
     fn noon_and_midnight_are_twelve() {
-        let clock = |hour, minute| clock(NaiveTime::from_hms_opt(hour, minute, 0).unwrap());
+        let clock =
+            |hour, minute| language::clock(NaiveTime::from_hms_opt(hour, minute, 0).unwrap());
         assert_eq!(clock(0, 5), "12:05 AM");
         assert_eq!(clock(12, 0), "12:00 PM");
         assert_eq!(clock(23, 59), "11:59 PM");

@@ -19,6 +19,7 @@ use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 use super::{CollectionPage, RETRY_AFTER, Songs};
 use crate::{
+    language::Language,
     spotify::{Collection, Kind, Song},
     ui::{Glyph, icon_button, icon_toggle, loading_ring},
 };
@@ -44,13 +45,13 @@ pub enum By {
 impl By {
     fn label(self, kind: Kind) -> &'static str {
         match self {
-            By::Own if kind == Kind::LikedSongs => "Date added",
-            By::Own => "Playlist order",
-            By::Title => "Title",
-            By::Artist => "Artist",
-            By::Album => "Album",
-            By::Added => "Date added",
-            By::Length => "Length",
+            By::Own if kind == Kind::LikedSongs => t!("Date added"),
+            By::Own => t!("Playlist order"),
+            By::Title => t!("Title"),
+            By::Artist => t!("Artist"),
+            By::Album => t!("Album"),
+            By::Added => t!("Date added"),
+            By::Length => t!("Length"),
         }
     }
 
@@ -114,8 +115,8 @@ impl Finder {
         cx: &mut Context<CollectionPage>,
     ) -> Self {
         let hint = match collection.kind {
-            Kind::LikedSongs => "Search liked songs",
-            _ => "Search in playlist",
+            Kind::LikedSongs => t!("Search liked songs"),
+            _ => t!("Search in playlist"),
         };
         let field = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
         let typing = cx.subscribe(&field, |this, field, event, cx| match event {
@@ -320,7 +321,7 @@ impl CollectionPage {
         let open = transition("finder-open", open, slide, window, cx);
         // The field has to be there from the first moment to get the cursor.
         if open == 0. && !self.finder.is_open {
-            return icon_button("find", Glyph::Search, "Search", cx)
+            return icon_button("find", Glyph::Search, t!("Search"), cx)
                 .on_click(cx.listener(|this, _, window, cx| this.open_field(window, cx)))
                 .into_any_element();
         }
@@ -330,7 +331,7 @@ impl CollectionPage {
             .size(px(16.))
             .text_color(theme.muted_foreground);
         let field = Input::new(&finder.field)
-            .aria_label("Search in this playlist")
+            .aria_label(t!("Search in this playlist"))
             // The icon stays where the button had it.
             .px(px(8.))
             .bg(theme.secondary)
@@ -367,8 +368,10 @@ impl CollectionPage {
         let theme = cx.theme();
         let finder = &self.finder;
         let (kind, sort) = (self.collection.kind, finder.sort);
-        let label: SharedString =
-            format!("Sorted by {}", sort.by.label(kind).to_lowercase()).into();
+        let label: SharedString = match (Language::current(), sort.by.label(kind)) {
+            (Language::English, label) => format!("Sorted by {}", label.to_lowercase()).into(),
+            (_, label) => t!("Sorted by {order}", order = label).into(),
+        };
         let page = cx.weak_entity();
         let button = icon_toggle("sort", Glyph::ArrowUpDown, label, finder.is_sorted(), cx)
             .when(finder.is_gathering() && !finder.is_searching(), |this| {
@@ -382,7 +385,7 @@ impl CollectionPage {
                     let label = by.label(kind);
                     menu.item(
                         PopupMenuItem::new(if is_chosen && sort.reversed {
-                            format!("{label}, reversed")
+                            t!("{order}, reversed", order = label)
                         } else {
                             label.to_owned()
                         })

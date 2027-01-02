@@ -249,7 +249,7 @@ impl Account {
                 Ok(sign_in) => sign_in,
                 Err(error) => {
                     log::error!("Could not start signing in: {error}");
-                    let problem = Some("Sign-in failed");
+                    let problem = Some(t!("Sign-in failed"));
                     let _ = this.update(cx, |this, cx| this.set_signed_out(problem, cx));
                     return;
                 }
@@ -416,9 +416,9 @@ impl Account {
             let _ = this.update(cx, |this, cx| {
                 this.sending = None;
                 let text = match local::get(cx).count() {
-                    0 => "Everything is on Spotify now".to_owned(),
-                    1 => "Couldn't send one change. Try again.".to_owned(),
-                    count => format!("Couldn't send {count} changes. Try again."),
+                    0 => t!("Everything is on Spotify now").to_owned(),
+                    1 => t!("Couldn't send one change. Try again.").to_owned(),
+                    count => t!("Couldn't send {count} changes. Try again.", count),
                 };
                 this.library.update(cx, |_, cx| say(text, cx));
                 cx.notify();
@@ -451,10 +451,10 @@ impl Account {
     fn fail(&mut self, error: Error, cx: &mut Context<Self>) {
         log::error!("Spotify: {error}");
         match error {
-            Error::Declined => self.set_signed_out(Some("Sign-in cancelled"), cx),
-            Error::TimedOut => self.set_signed_out(Some("Sign-in timed out"), cx),
-            Error::LoginExpired => self.forget(Some("Login has expired"), cx),
-            Error::NeedsPremium => self.forget(Some("Needs Premium"), cx),
+            Error::Declined => self.set_signed_out(Some(t!("Sign-in cancelled")), cx),
+            Error::TimedOut => self.set_signed_out(Some(t!("Sign-in timed out")), cx),
+            Error::LoginExpired => self.forget(Some(t!("Login has expired")), cx),
+            Error::NeedsPremium => self.forget(Some(t!("Needs Premium")), cx),
             // Not the login's fault, so it stays saved.
             Error::Unavailable(_) => self.lose_touch(cx),
         }

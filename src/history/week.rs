@@ -68,11 +68,11 @@ impl Week {
     pub fn comparison(&self) -> Option<String> {
         let more = self.total() - self.before?;
         Some(if more.abs() < 60. {
-            "the same as last week".into()
+            t!("the same as last week").into()
         } else if more > 0. {
-            format!("{} more than last week", spoken(more))
+            t!("{time} more than last week", time = spoken(more))
         } else {
-            format!("{} less than last week", spoken(-more))
+            t!("{time} less than last week", time = spoken(-more))
         })
     }
 
@@ -104,15 +104,19 @@ pub fn first_day(today: NaiveDate) -> NaiveDate {
 
 /// How long that is, in words.
 pub fn spoken(seconds: f32) -> String {
-    let count = |count: u32, one: &str| match count {
-        1 => format!("1 {one}"),
-        _ => format!("{count} {one}s"),
+    let in_minutes = |count: u32| match count {
+        1 => t!("1 minute").to_owned(),
+        _ => t!("{count} minutes", count),
+    };
+    let in_hours = |count: u32| match count {
+        1 => t!("1 hour").to_owned(),
+        _ => t!("{count} hours", count),
     };
     let minutes = (seconds / 60.).round() as u32;
     match (minutes / 60, minutes % 60) {
-        (0, minutes) => count(minutes, "minute"),
-        (hours, 0) => count(hours, "hour"),
-        (hours, minutes) => format!("{} {}", count(hours, "hour"), count(minutes, "minute")),
+        (0, minutes) => in_minutes(minutes),
+        (hours, 0) => in_hours(hours),
+        (hours, minutes) => format!("{} {}", in_hours(hours), in_minutes(minutes)),
     }
 }
 

@@ -24,8 +24,8 @@ pub enum PictureProblem {
 impl PictureProblem {
     pub fn message(&self) -> &'static str {
         match self {
-            PictureProblem::Unreadable => "Use a JPEG, PNG, or WebP image.",
-            PictureProblem::TooSmall => "Use an image of at least 300 × 300 pixels.",
+            PictureProblem::Unreadable => t!("Use a JPEG, PNG, or WebP image."),
+            PictureProblem::TooSmall => t!("Use an image of at least 300 × 300 pixels."),
         }
     }
 }
@@ -36,7 +36,7 @@ pub fn choose_picture(cx: &mut App) -> Task<Option<Result<NewPicture, PicturePro
         files: true,
         directories: false,
         multiple: false,
-        prompt: Some("Choose".into()),
+        prompt: Some(t!("Choose").into()),
     });
     cx.background_spawn(async move {
         let path = chosen.await.ok()?.ok()??.into_iter().next()?;

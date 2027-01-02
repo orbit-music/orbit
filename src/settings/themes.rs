@@ -65,7 +65,7 @@ fn new_theme_card(cx: &App) -> Pressable {
         .child(dashed_outline(theme.radius, theme.foreground.opacity(0.3)))
         .child(Icon::new(Glyph::Plus).size(px(18.)));
     // No theme can have this name, as names are trimmed.
-    card(" new".into(), "New theme".into(), preview, false, cx)
+    card(" new".into(), t!("New theme").into(), preview, false, cx)
 }
 
 /// Calmer than a dashed border, whose dashes are as short as the border is thin.

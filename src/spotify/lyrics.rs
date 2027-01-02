@@ -121,7 +121,12 @@ impl Library {
                 };
                 Some(Lyrics {
                     words: Words::Timed(word_times::fit(lines, timed)?),
-                    credit: format!("{}, word times from {}", ours.credit, theirs.credit).into(),
+                    credit: t!(
+                        "{source}, word times from {other}",
+                        source = ours.credit,
+                        other = theirs.credit
+                    )
+                    .into(),
                 })
             };
             if let Some(fitted) = fit(amll_lyrics(&uri).await) {

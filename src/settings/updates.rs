@@ -138,16 +138,19 @@ impl Updates {
 pub fn update_button(updates: &Entity<Updates>, cx: &App) -> Pressable {
     const ICON: Pixels = px(16.);
     let (glyph, label) = match &updates.read(cx).state {
-        State::Unknown => (Glyph::Refresh, "Check for updates".to_owned()),
-        State::Looking => (Glyph::Refresh, "Checking…".to_owned()),
+        State::Unknown => (Glyph::Refresh, t!("Check for updates").to_owned()),
+        State::Looking => (Glyph::Refresh, t!("Checking…").to_owned()),
         State::LookingFailed | State::GettingFailed(_) => {
-            (Glyph::Refresh, "Failed, try again".to_owned())
+            (Glyph::Refresh, t!("Failed, try again").to_owned())
         }
-        State::Nothing => (Glyph::Check, "No updates yet".to_owned()),
-        State::Latest => (Glyph::Check, "Up to date".to_owned()),
-        State::Newer(release) => (Glyph::Download, format!("Get {}", release.version())),
-        State::Getting(_) => (Glyph::Download, "Updating…".to_owned()),
-        State::OnlyOnline => (Glyph::Download, "Get it on GitHub".to_owned()),
+        State::Nothing => (Glyph::Check, t!("No updates yet").to_owned()),
+        State::Latest => (Glyph::Check, t!("Up to date").to_owned()),
+        State::Newer(release) => (
+            Glyph::Download,
+            t!("Get {version}", version = release.version()),
+        ),
+        State::Getting(_) => (Glyph::Download, t!("Updating…").to_owned()),
+        State::OnlyOnline => (Glyph::Download, t!("Get it on GitHub").to_owned()),
     };
     let theme = cx.theme();
     let (bright, muted) = (theme.foreground, theme.muted_foreground);

@@ -21,12 +21,12 @@ impl Page {
 
     pub fn title(&self) -> SharedString {
         match self {
-            Page::Home => "Home",
-            Page::Search => "Search",
-            Page::Library => "Library",
-            Page::Settings => "Settings",
-            Page::MyWeek => "My Week",
-            Page::History => "History",
+            Page::Home => t!("Home"),
+            Page::Search => t!("Search"),
+            Page::Library => t!("Library"),
+            Page::Settings => t!("Settings"),
+            Page::MyWeek => t!("My Week"),
+            Page::History => t!("History"),
             Page::Collection(collection) => return (&collection.name).into(),
         }
         .into()

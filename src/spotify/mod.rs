@@ -89,8 +89,8 @@ pub enum Obstacle {
 impl Obstacle {
     pub fn explanation(self) -> &'static str {
         match self {
-            Self::NeedsPremium => "Playing from Spotify needs a Premium account",
-            Self::NeedsDownloader => "Press play to finish setting up",
+            Self::NeedsPremium => t!("Playing from Spotify needs a Premium account"),
+            Self::NeedsDownloader => t!("Press play to finish setting up"),
         }
     }
 }

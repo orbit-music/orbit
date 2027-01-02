@@ -157,7 +157,7 @@ impl OutputButton {
                 }),
             );
         v_flex()
-            .child(title("Play on").px(SIDE).pb_1())
+            .child(title(t!("Play on")).px(SIDE).pb_1())
             .child(
                 v_flex()
                     .id("outputs")
@@ -179,7 +179,7 @@ impl OutputButton {
         cx: &mut Context<Self>,
     ) -> Pressable {
         let name = output.map(|output| output.name.clone());
-        let label = name.clone().unwrap_or("System default".into());
+        let label = name.clone().unwrap_or(t!("System default").into());
         let id = SharedString::from(format!("output-{}", name.as_deref().unwrap_or_default()));
         let (glyph, height) = match output {
             Some(output) => (output.glyph(), px(40.)),
@@ -188,7 +188,7 @@ impl OutputButton {
         let (this, popover) = (cx.entity(), popover.clone());
         pressable_row(id, height, cx)
             .accessibility_label(if is_picked {
-                format!("{label}, chosen").into()
+                t!("{name}, chosen", name = label).into()
             } else {
                 label.clone()
             })
@@ -219,7 +219,7 @@ impl Render for OutputButton {
         let this = cx.entity();
         let list = Popover::new("output-list")
             .anchor(Anchor::BottomRight)
-            .trigger(icon_button("output", Glyph::Speaker, "Play on", cx))
+            .trigger(icon_button("output", Glyph::Speaker, t!("Play on"), cx))
             .p_2()
             .on_open_change(cx.listener(|this, is_open: &bool, _, cx| {
                 this.is_open = *is_open;

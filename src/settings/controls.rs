@@ -31,19 +31,23 @@ use crate::{
 
 pub fn controls(window: &Window, cx: &App) -> impl IntoElement {
     let settings = get(cx);
-    let swiping = Group::new("Swiping")
+    let swiping = Group::new(t!("Swiping"))
         .child(row(
-            "Swipe right",
-            "What two fingers on a song do",
-            swipe("Swipe right", settings.swipe_right, |settings, action| {
-                settings.swipe_right = action;
-            }),
+            t!("Swipe right"),
+            t!("What two fingers on a song do"),
+            swipe(
+                t!("Swipe right"),
+                settings.swipe_right,
+                |settings, action| {
+                    settings.swipe_right = action;
+                },
+            ),
             cx,
         ))
         .child(row(
-            "Swipe left",
-            "The same in the other direction",
-            swipe("Swipe left", settings.swipe_left, |settings, action| {
+            t!("Swipe left"),
+            t!("The same in the other direction"),
+            swipe(t!("Swipe left"), settings.swipe_left, |settings, action| {
                 settings.swipe_left = action;
             }),
             cx,
@@ -51,7 +55,7 @@ pub fn controls(window: &Window, cx: &App) -> impl IntoElement {
     v_flex()
         .gap(px(28.))
         .child(swiping)
-        .child(Group::new("Keyboard").child(shortcuts(window, cx)))
+        .child(Group::new(t!("Keyboard")).child(shortcuts(window, cx)))
 }
 
 fn swipe(
@@ -78,24 +82,27 @@ fn swipe(
 
 fn shortcuts(window: &Window, cx: &App) -> impl IntoElement {
     let all: [(&'static str, Box<dyn Action>); 12] = [
-        ("Play or pause", Box::new(TogglePlay)),
-        ("Next song", Box::new(NextTrack)),
-        ("Previous song", Box::new(PreviousTrack)),
-        ("Mute", Box::new(ToggleMute)),
-        ("Search", Box::new(OpenSearch)),
-        ("Lyrics", Box::new(ToggleLyrics)),
-        ("Close the lyrics", Box::new(CloseLyrics)),
-        ("Queue", Box::new(ToggleQueue)),
-        ("New playlist", Box::new(NewPlaylist)),
-        ("Fold the sidebar", Box::new(ToggleSidebar)),
-        ("Settings", Box::new(OpenSettings)),
-        ("Quit", Box::new(Quit)),
+        (t!("Play or pause"), Box::new(TogglePlay)),
+        (t!("Next song"), Box::new(NextTrack)),
+        (t!("Previous song"), Box::new(PreviousTrack)),
+        (t!("Mute"), Box::new(ToggleMute)),
+        (t!("Search"), Box::new(OpenSearch)),
+        (t!("Lyrics"), Box::new(ToggleLyrics)),
+        (t!("Close the lyrics"), Box::new(CloseLyrics)),
+        (t!("Queue"), Box::new(ToggleQueue)),
+        (t!("New playlist"), Box::new(NewPlaylist)),
+        (t!("Fold the sidebar"), Box::new(ToggleSidebar)),
+        (t!("Settings"), Box::new(OpenSettings)),
+        (t!("Quit"), Box::new(Quit)),
     ];
     let muted = cx.theme().muted_foreground;
     let rows = all.into_iter().filter_map(|(label, action)| {
         let keys = if action.partial_eq(&CloseLyrics) {
             // Its symbol is one that few people know.
             Kbd::label("Esc")
+        } else if action.partial_eq(&TogglePlay) {
+            // The only key with a name to translate.
+            Kbd::label(t!("Space"))
         } else {
             Kbd::binding_for_action(&*action, Some(WORKSPACE), window)?
         };

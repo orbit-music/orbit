@@ -19,6 +19,7 @@ use gpui_kit::{
 use super::art::Art;
 use crate::{
     account::{Account, Status},
+    language::translate,
     library::{
         CARD_PADDING, CollectionMenu, Library, OUT_OF_REACH, SongMenu, Tab, card, card_skeleton,
         columns, head_start, song_cover, song_length, song_like, song_names, song_row,
@@ -202,7 +203,7 @@ impl HomePage {
             Button::new("home-sign-in")
                 .primary()
                 .icon(Icon::new(Glyph::Spotify).with_size(px(18.)))
-                .label("Sign in with Spotify")
+                .label(t!("Sign in with Spotify"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.account.update(cx, Account::sign_in);
                 }))
@@ -210,13 +211,13 @@ impl HomePage {
             Button::new("home-reopen")
                 .primary()
                 .icon(Icon::new(Glyph::Spotify).with_size(px(18.)))
-                .label("Open Spotify again")
+                .label(t!("Open Spotify again"))
                 .on_click(cx.listener(|this, _, _, cx| this.account.read(cx).reopen_page(cx)))
         } else if matches!(status, Status::Unavailable) {
             Button::new("home-try-again")
                 .primary()
                 .icon(Icon::new(Glyph::Refresh).with_size(px(14.)))
-                .label("Try again")
+                .label(t!("Try again"))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.account.update(cx, Account::restore);
                 }))
@@ -224,14 +225,14 @@ impl HomePage {
             Button::new("home-search")
                 .primary()
                 .icon(Icon::new(Glyph::Search).with_size(px(14.)))
-                .label("Find music")
+                .label(t!("Find music"))
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(OpenSearch), cx))
         } else {
             let playback = self.playback.read(cx);
             let (glyph, label) = match playback.track() {
-                Some(_) if playback.is_playing() => (Glyph::Pause, "Pause"),
-                Some(_) => (Glyph::Play, "Resume"),
-                None => (Glyph::Play, "Play liked songs"),
+                Some(_) if playback.is_playing() => (Glyph::Pause, t!("Pause")),
+                Some(_) => (Glyph::Play, t!("Resume")),
+                None => (Glyph::Play, t!("Play liked songs")),
             };
             // Shuffled, it could be any of them.
             let first = match &self.liked_songs {
@@ -301,35 +302,38 @@ impl HomePage {
 
     fn subtitle(&self, cx: &App) -> SharedString {
         match self.account.read(cx).status() {
-            Status::Unavailable => return OUT_OF_REACH.into(),
+            Status::Unavailable => return translate(OUT_OF_REACH).into(),
             Status::SigningIn { .. } => {
-                return "Finish in your browser, then come back here.".into();
+                return t!("Finish in your browser, then come back here.").into();
             }
             _ => {}
         }
         if self.has_nothing_to_play(cx) {
-            return "Search for something you like to get started.".into();
+            return t!("Search for something you like to get started.").into();
         }
         let playback = self.playback.read(cx);
         if let Some(track) = playback.track() {
-            let verb = if playback.is_loading() {
-                "Loading"
+            let (title, artist) = (&track.title, &track.artist);
+            return if playback.is_loading() {
+                t!("Loading {title} by {artist}", title, artist)
             } else if playback.is_playing() {
-                "Playing"
+                t!("Playing {title} by {artist}", title, artist)
             } else {
-                "Paused on"
-            };
-            return format!("{verb} {} by {}", track.title, track.artist).into();
+                t!("Paused on {title} by {artist}", title, artist)
+            }
+            .into();
         }
         if playback.is_starting() {
-            return "Getting your music…".into();
+            return t!("Getting your music…").into();
         }
         match (&self.liked_songs, self.library.read(cx).is_connected()) {
-            (_, false) => "Your music shows up here once you're signed in.".into(),
-            (Some(songs), _) if songs.len() > 1 => {
-                format!("{} liked songs, ready when you are.", songs.len()).into()
-            }
-            _ => "Your music, ready when you are.".into(),
+            (_, false) => t!("Your music shows up here once you're signed in.").into(),
+            (Some(songs), _) if songs.len() > 1 => t!(
+                "{count} liked songs, ready when you are.",
+                count = songs.len()
+            )
+            .into(),
+            _ => t!("Your music, ready when you are.").into(),
         }
     }
 
@@ -392,7 +396,7 @@ impl HomePage {
             return loading.then(|| {
                 v_flex()
                     .flex_none()
-                    .child(section_title("Recently liked", cx))
+                    .child(section_title(t!("Recently liked"), cx))
                     .child(pulse("latest-loading", shapes))
             });
         };
@@ -432,7 +436,7 @@ impl HomePage {
         Some(
             v_flex()
                 .flex_none()
-                .child(section_title("Recently liked", cx).on_click(see_all))
+                .child(section_title(t!("Recently liked"), cx).on_click(see_all))
                 .child(fade_in("latest", rows)),
         )
     }
@@ -455,14 +459,20 @@ impl Render for HomePage {
             .w_full()
             .gap_6()
             .children(self.render_shelf(
-                "Your playlists",
+                t!("Your playlists"),
                 Tab::Playlists,
                 playlists,
                 playlists_loading,
                 cx,
             ))
             .children(self.render_latest(cx))
-            .children(self.render_shelf("Saved albums", Tab::Albums, albums, albums_loading, cx));
+            .children(self.render_shelf(
+                t!("Saved albums"),
+                Tab::Albums,
+                albums,
+                albums_loading,
+                cx,
+            ));
         div()
             // Lets go of the covers when the page closes.
             .image_cache(retain_all("home-covers"))
@@ -482,9 +492,9 @@ impl Render for HomePage {
 
 fn greeting(hour: u32, name: Option<&SharedString>) -> SharedString {
     let greeting = match hour {
-        5..12 => "Good morning",
-        12..18 => "Good afternoon",
-        _ => "Good evening",
+        5..12 => t!("Good morning"),
+        12..18 => t!("Good afternoon"),
+        _ => t!("Good evening"),
     };
     match name {
         Some(name) => format!("{greeting}, {name}").into(),

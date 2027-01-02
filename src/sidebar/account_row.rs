@@ -39,15 +39,15 @@ pub fn account_row(
     let status = account.read(cx).status();
     // There is room for about 17 letters next to the settings.
     let (title, detail): (SharedString, SharedString) = match status {
-        Status::Loading | Status::Connecting => ("Spotify".into(), "Connecting…".into()),
+        Status::Loading | Status::Connecting => ("Spotify".into(), t!("Connecting…").into()),
         Status::SignedOut { problem } => (
-            "Sign in".into(),
-            problem.clone().unwrap_or("Connect Spotify".into()),
+            t!("Sign in").into(),
+            problem.clone().unwrap_or(t!("Connect Spotify").into()),
         ),
-        Status::SigningIn { .. } => ("Signing in…".into(), "Finish in browser".into()),
-        Status::Unavailable => ("Not connected".into(), "Click to try again".into()),
-        Status::SignedIn(user) if user.premium => (user.handle(), "Spotify Premium".into()),
-        Status::SignedIn(user) => (user.handle(), "Spotify Free".into()),
+        Status::SigningIn { .. } => (t!("Signing in…").into(), t!("Finish in browser").into()),
+        Status::Unavailable => (t!("Not connected").into(), t!("Click to try again").into()),
+        Status::SignedIn(user) if user.premium => (user.handle(), t!("Spotify Premium").into()),
+        Status::SignedIn(user) => (user.handle(), t!("Spotify Free").into()),
     };
 
     let theme = cx.theme();
@@ -108,7 +108,7 @@ pub fn account_row(
         }),
     };
     let account = account.clone();
-    let settings = icon_button("account-settings", Glyph::Settings, "Settings", cx)
+    let settings = icon_button("account-settings", Glyph::Settings, t!("Settings"), cx)
         .on_click(move |_, window, cx| settings::open(section, account.clone(), window, cx));
     div().flex_none().px(layout::GUTTER).pt_2().pb_2().child(
         div()

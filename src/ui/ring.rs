@@ -9,7 +9,7 @@ const RESTING: f32 = 30.;
 pub fn loading_ring(id: impl Into<ElementId>, color: Hsla, cx: &App) -> ProgressCircle {
     let is_still = cx.reduce_motion();
     ProgressCircle::new(id)
-        .accessibility_label("Loading")
+        .accessibility_label(t!("Loading"))
         .color(color)
         .value(if is_still { RESTING } else { 0. })
         .loading(!is_still)

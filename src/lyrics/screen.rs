@@ -642,19 +642,23 @@ impl LyricsScreen {
             State::Timed { .. } | State::Loading | State::Untimed { .. } => return None,
             State::Silent => (
                 Glyph::MicVocal,
-                "Nothing playing",
-                "Play a song to see its lyrics here",
+                t!("Nothing playing"),
+                t!("Play a song to see its lyrics here"),
             ),
             State::Missing => (
                 Glyph::MicVocal,
-                "No lyrics for this one",
-                "Nobody has added them yet",
+                t!("No lyrics for this one"),
+                t!("Nobody has added them yet"),
             ),
-            State::Instrumental => (Glyph::AudioLines, "Just music", "This song has no words"),
+            State::Instrumental => (
+                Glyph::AudioLines,
+                t!("Just music"),
+                t!("This song has no words"),
+            ),
             State::Failed => (
                 Glyph::MicVocal,
-                "Couldn't load the lyrics",
-                "Check your internet connection",
+                t!("Couldn't load the lyrics"),
+                t!("Check your internet connection"),
             ),
         };
         Some(Message {
@@ -683,7 +687,7 @@ impl LyricsScreen {
                     .pb_3()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(white(0.55))
-                    .child("These lyrics don't follow the music"),
+                    .child(t!("These lyrics don't follow the music")),
             )
             .children(lines.iter().map(|line| {
                 // An empty line still separates verses.
@@ -782,10 +786,10 @@ impl LyricsScreen {
 
 fn close_button() -> impl IntoElement {
     Button::new("close-lyrics")
-        .accessibility_label("Close lyrics")
+        .accessibility_label(t!("Close lyrics"))
         .on_any_mouse_down(|_, window, _| window.prevent_default())
         .on_click(|_, window, cx| window.dispatch_action(Box::new(CloseLyrics), cx))
-        .tooltip(|window, cx| Tooltip::new("Close lyrics").build(window, cx))
+        .tooltip(|window, cx| Tooltip::new(t!("Close lyrics")).build(window, cx))
         .flex()
         .flex_none()
         .items_center()
@@ -823,7 +827,7 @@ fn again(cx: &mut Context<LyricsScreen>) -> impl IntoElement + use<> {
         .hover(|style| style.bg(white(0.22)))
         .cursor_pointer()
         .on_click(cx.listener(|this, _, _, cx| this.try_again(cx)))
-        .child("Try again")
+        .child(t!("Try again"))
 }
 
 /// The song's cover in full size.
@@ -846,7 +850,7 @@ fn credit_line(credit: &str, opacity: f32) -> Div {
         .text_sm()
         .font_weight(FontWeight::NORMAL)
         .text_color(white(opacity))
-        .child(SharedString::from(format!("Lyrics from {credit}")))
+        .child(SharedString::from(t!("Lyrics from {credit}", credit)))
 }
 
 /// How much is left of what is between `top` and `bottom`. It is gone before it is cut off.
