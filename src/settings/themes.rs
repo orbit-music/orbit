@@ -3,7 +3,7 @@
 use std::f32::consts::TAU;
 
 use gpui_kit::{
-    App, Bounds, ClickEvent, ElementId, Hsla, PathBuilder, Pixels, SharedString, Window,
+    App, Bounds, ClickEvent, Div, ElementId, Hsla, PathBuilder, Pixels, SharedString, Window,
     base::Button as Pressable,
     canvas,
     component::{ActiveTheme, Icon, h_flex, v_flex},
@@ -13,12 +13,28 @@ use gpui_kit::{
 };
 
 use super::{Settings, change};
-use crate::{theme::Palette, ui::Glyph};
+use crate::{
+    theme::{self, Palette},
+    ui::Glyph,
+};
 
 const PREVIEW_HEIGHT: Pixels = px(68.);
 
+/// Every theme, and a way to start another.
 pub fn themes(settings: &Settings, cx: &App) -> impl IntoElement {
-    let cards = settings.all_themes().into_iter().map(|(name, palette)| {
+    grid(settings.all_themes(), settings, cx)
+        .child(new_theme_card(cx).on_click(|_, _, cx| change(cx, Settings::copy_theme)))
+}
+
+/// Only the app's own, which are two rows, for where there is no room for more or to edit them.
+pub fn app_themes(settings: &Settings, cx: &App) -> impl IntoElement {
+    let themes = theme::built_in().into_iter();
+    let themes = themes.map(|(name, palette)| (name.into(), palette));
+    grid(themes.collect(), settings, cx)
+}
+
+fn grid(themes: Vec<(SharedString, Palette)>, settings: &Settings, cx: &App) -> Div {
+    let cards = themes.into_iter().map(|(name, palette)| {
         let chosen = settings.theme == *name;
         let choose = {
             let name = name.to_string();
@@ -35,7 +51,6 @@ pub fn themes(settings: &Settings, cx: &App) -> impl IntoElement {
         .gap_2()
         .mx(-px(4.))
         .children(cards)
-        .child(new_theme_card(cx).on_click(|_, _, cx| change(cx, Settings::copy_theme)))
 }
 
 /// Starts a theme of the person's own. It also keeps the place for the first one, which would

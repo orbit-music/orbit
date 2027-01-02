@@ -23,6 +23,6 @@ pub use privacy::keep_past;
 pub use store::{
     Settings, StartPage, SwipeAction, change, get, init, observe, observe_in_view, preview,
 };
-pub use themes::themes;
+pub use themes::app_themes;
 
 gpui_kit::actions!(settings, [OpenSettings]);

@@ -17,7 +17,7 @@ use super::{Onboarding, heading, quiet_button};
 use crate::{
     account::{Account, Setup, Status},
     player::{SetupLine, SetupPanel},
-    settings::{self, brand, change, row, themes},
+    settings::{self, app_themes, brand, change, row},
     spotify::{MusicSource, Obstacle},
     ui::Glyph,
     youtube,
@@ -29,32 +29,36 @@ const HEIGHT: Pixels = px(216.);
 /// With two of them and a note, a step is as tall as the themes.
 const CHOICE_HEIGHT: Pixels = px(70.);
 const BUTTON_WIDTH: Pixels = px(130.);
-const SKIP_WIDTH: Pixels = px(56.);
+const QUIET_WIDTH: Pixels = px(56.);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Step {
     Music,
-    Theme,
+    Library,
     Saving,
+    Theme,
 }
 
 impl Step {
     pub const FIRST: Self = Self::Music;
-    const ALL: [Self; 3] = [Self::Music, Self::Theme, Self::Saving];
+    const ALL: [Self; 4] = [Self::Music, Self::Library, Self::Saving, Self::Theme];
 
-    pub fn next(self) -> Option<Self> {
+    /// Without the library on Spotify, changes to it have only one place to go.
+    pub fn next(self, synced: bool) -> Option<Self> {
         match self {
-            Self::Music => Some(Self::Theme),
-            Self::Theme => Some(Self::Saving),
-            Self::Saving => None,
+            Self::Music => Some(Self::Library),
+            Self::Library if synced => Some(Self::Saving),
+            Self::Library | Self::Saving => Some(Self::Theme),
+            Self::Theme => None,
         }
     }
 
-    pub fn previous(self) -> Option<Self> {
+    pub fn previous(self, synced: bool) -> Option<Self> {
         match self {
             Self::Music => None,
-            Self::Theme => Some(Self::Music),
-            Self::Saving => Some(Self::Theme),
+            Self::Library => Some(Self::Music),
+            Self::Theme if synced => Some(Self::Saving),
+            Self::Saving | Self::Theme => Some(Self::Library),
         }
     }
 
@@ -62,6 +66,7 @@ impl Step {
         match self {
             Self::Music => "How your music plays",
             Self::Theme => "Make it yours",
+            Self::Library => "Your Spotify library",
             Self::Saving => "Where your changes go",
         }
     }
@@ -72,16 +77,17 @@ impl Onboarding {
         let (detail, content) = match step {
             Step::Music => (
                 if self.premium {
-                    "Your library is from Spotify. The sound can come from either."
+                    "Choose where the sound comes from."
                 } else {
-                    "Your library is from Spotify, and the sound from YouTube."
+                    "Without Premium, the sound comes from YouTube."
                 },
                 self.render_music(cx),
             ),
             Step::Theme => (
                 "Pick the colors you like.",
-                div().child(themes(settings::get(cx), cx)),
+                div().child(app_themes(settings::get(cx), cx)),
             ),
+            Step::Library => ("Bring it along, or start empty.", render_library(cx)),
             Step::Saving => (
                 "For likes, follows, playlists, and your profile.",
                 render_saving(cx),
@@ -96,10 +102,11 @@ impl Onboarding {
                 .bg(if one == step { here } else { elsewhere })
         }));
         // The same room on both sides, which keeps the dots in the middle.
-        let side = || h_flex().w(SKIP_WIDTH + px(8.) + BUTTON_WIDTH);
-        let back = step.previous().map(|_| {
+        let side = || h_flex().w(QUIET_WIDTH + px(8.) + BUTTON_WIDTH);
+        let synced = settings::get(cx).sync_library;
+        let back = step.previous(synced).map(|_| {
             quiet_button("back", "Back", cx)
-                .w(SKIP_WIDTH)
+                .w(QUIET_WIDTH)
                 // The label lines up with what is above.
                 .ml(-px(12.))
                 .on_click(cx.listener(|this, _, _, cx| this.go_back(cx)))
@@ -113,15 +120,16 @@ impl Onboarding {
             Setup::Failed(_) => Some("Try again"),
             Setup::Running(_) => None,
         };
-        let later = if download.is_some() { "Later" } else { "Skip" };
-        let skip = quiet_button("skip-step", later, cx)
-            .w(SKIP_WIDTH)
-            .on_click(cx.listener(|this, _, _, cx| this.skip_step(cx)));
+        let later = download.map(|_| {
+            quiet_button("later", "Later", cx)
+                .w(QUIET_WIDTH)
+                .on_click(cx.listener(|this, _, _, cx| this.go_on(cx)))
+        });
         let go_on = Button::new("go-on")
             .primary()
             .w(BUTTON_WIDTH)
             .h(px(36.))
-            .label(match (download, step.next()) {
+            .label(match (download, step.next(synced)) {
                 (Some(download), _) => download,
                 (None, Some(_)) => "Continue",
                 (None, None) => "Start listening",
@@ -149,7 +157,7 @@ impl Onboarding {
             .justify_between()
             .child(side().children(back))
             .child(dots)
-            .child(side().gap_2().child(skip).child(go_on));
+            .child(side().justify_end().gap_2().children(later).child(go_on));
         v_flex()
             .flex_1()
             .w_full()
@@ -167,19 +175,6 @@ impl Onboarding {
                     .child(buttons)
                     .children(progress),
             )
-    }
-
-    /// Goes on as if nothing had been chosen here.
-    fn skip_step(&mut self, cx: &mut Context<Self>) {
-        let before = self.before.clone();
-        if *settings::get(cx) != before {
-            change(cx, |settings| {
-                settings.theme = before.theme;
-                settings.music_from = before.music_from;
-                settings.save_to_spotify = before.save_to_spotify;
-            });
-        }
-        self.go_on(cx);
     }
 
     fn render_music(&self, cx: &Context<Self>) -> Div {
@@ -209,7 +204,7 @@ impl Onboarding {
         } else {
             "Needs a Premium account"
         };
-        let youtube = "The same songs from YouTube, without Premium";
+        let youtube = "The same songs, without Premium";
         with_note(
             [
                 option(MusicSource::Spotify, spotify, self.premium),
@@ -234,6 +229,10 @@ impl Onboarding {
                 "Choose YouTube to hear something",
                 "Spotify only plays with a Premium account",
             ),
+            None if matches!(account.status(), Status::Unavailable) => (
+                "Can't reach Spotify",
+                "Check your internet connection. Orbit keeps trying",
+            ),
             None if !connected => ("Connecting…", "This only takes a moment"),
             None => {
                 let check = Icon::new(Glyph::Check).size(px(18.));
@@ -253,6 +252,39 @@ fn with_note(choices: [Pressable; 2], note: impl IntoElement) -> Div {
         .justify_between()
         .child(v_flex().gap_2().children(choices))
         .child(note)
+}
+
+fn render_library(cx: &App) -> Div {
+    let synced = settings::get(cx).sync_library;
+    let theme = cx.theme();
+    let spotify = brand(MusicSource::Spotify);
+    let option = |title, detail, icon, on: bool| {
+        choice(title, detail, icon, synced == on, cx).on_click(move |_, _, cx| {
+            change(cx, |settings| settings.sync_library = on);
+        })
+    };
+    with_note(
+        [
+            option(
+                "Load my library",
+                "Your playlists, likes, albums, and artists",
+                (spotify.glyph, rgb(spotify.color).into()),
+                true,
+            ),
+            option(
+                "Start empty",
+                "What you add stays in Orbit",
+                (Glyph::Laptop, theme.foreground),
+                false,
+            ),
+        ],
+        row(
+            "Not sure yet?",
+            "You can change this in the settings under General",
+            div(),
+            cx,
+        ),
+    )
 }
 
 fn render_saving(cx: &App) -> Div {
@@ -341,13 +373,23 @@ fn choice(
 mod tests {
     use super::*;
 
+    fn steps(synced: bool) -> Vec<Step> {
+        let steps: Vec<_> =
+            std::iter::successors(Some(Step::FIRST), |step| step.next(synced)).collect();
+        for pair in steps.windows(2) {
+            assert_eq!(pair[1].previous(synced), Some(pair[0]));
+        }
+        assert_eq!(Step::FIRST.previous(synced), None);
+        steps
+    }
+
     #[test]
     fn the_steps_go_through_all_there_are() {
-        let steps: Vec<_> = std::iter::successors(Some(Step::FIRST), |step| step.next()).collect();
-        assert_eq!(steps, Step::ALL);
-        for pair in steps.windows(2) {
-            assert_eq!(pair[1].previous(), Some(pair[0]));
-        }
-        assert_eq!(Step::FIRST.previous(), None);
+        assert_eq!(steps(true), Step::ALL);
+    }
+
+    #[test]
+    fn an_empty_library_has_no_question_about_where_changes_go() {
+        assert_eq!(steps(false), [Step::Music, Step::Library, Step::Theme]);
     }
 }

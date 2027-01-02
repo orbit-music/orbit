@@ -20,7 +20,7 @@ use self::steps::Step;
 use crate::{
     account::{Account, Status},
     app::Memory,
-    settings::{self, Settings},
+    settings,
     ui::{Glyph, loading_ring, window_frame},
 };
 
@@ -63,8 +63,6 @@ pub struct Onboarding {
     /// Whether they went through the steps before, which happens once.
     set_up: bool,
     step: Option<Step>,
-    /// What skipping a step goes back to.
-    before: Settings,
     /// Whether the person has Premium, which is only known while connected.
     premium: bool,
 }
@@ -72,11 +70,7 @@ pub struct Onboarding {
 impl Onboarding {
     pub fn new(account: Entity<Account>, cx: &mut Context<Self>) -> Self {
         cx.observe(&account, |this, account, cx| {
-            let was_choosing = this.step.is_some();
             this.follow(account.read(cx).status());
-            if !was_choosing {
-                this.before = settings::get(cx).clone();
-            }
             cx.notify();
         })
         .detach();
@@ -93,7 +87,6 @@ impl Onboarding {
             signing_in: again,
             set_up: !again && Memory::load().set_up,
             step: None,
-            before: settings::get(cx).clone(),
             premium: false,
         }
     }
@@ -133,8 +126,8 @@ impl Onboarding {
 
     /// Goes to the next step, or to the app after the last one.
     fn go_on(&mut self, cx: &mut Context<Self>) {
-        self.before = settings::get(cx).clone();
-        self.step = self.step.and_then(Step::next);
+        let synced = settings::get(cx).sync_library;
+        self.step = self.step.and_then(|step| step.next(synced));
         if self.step.is_none() {
             self.set_up = true;
             let mut memory = Memory::load();
@@ -147,8 +140,8 @@ impl Onboarding {
 
     /// Goes to the step before. What was chosen since stays chosen.
     fn go_back(&mut self, cx: &mut Context<Self>) {
-        if let Some(step) = self.step.and_then(Step::previous) {
-            self.before = settings::get(cx).clone();
+        let synced = settings::get(cx).sync_library;
+        if let Some(step) = self.step.and_then(|step| step.previous(synced)) {
             self.step = Some(step);
             cx.notify();
         }
