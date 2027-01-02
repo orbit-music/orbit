@@ -25,6 +25,7 @@ use super::{
     controls::controls,
     equalizer::EqualizerPanel,
     group::{Group, group_title, row},
+    privacy::{observe_past, past},
     profile::Profile,
     save_log::SaveLog,
     storage::{Usage, size, storage_bar},
@@ -43,17 +44,20 @@ use crate::{
 
 const WIDTH: Pixels = px(700.);
 /// The same for every section, so the popup does not jump. Fits the smallest window.
-const HEIGHT: Pixels = px(360.);
+const HEIGHT: Pixels = px(456.);
 const SECTIONS_WIDTH: Pixels = px(164.);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Section {
-    Theme,
+    General,
+    Appearance,
     Motion,
     Playback,
+    Audio,
     Controls,
-    General,
     Account,
+    Storage,
+    Privacy,
     About,
 }
 
@@ -63,25 +67,52 @@ impl Section {
         (
             "Preferences",
             &[
-                Section::Theme,
+                Section::General,
+                Section::Appearance,
                 Section::Motion,
                 Section::Playback,
+                Section::Audio,
                 Section::Controls,
-                Section::General,
             ],
         ),
-        ("Account and app", &[Section::Account, Section::About]),
+        (
+            "Application",
+            &[
+                Section::Account,
+                Section::Storage,
+                Section::Privacy,
+                Section::About,
+            ],
+        ),
     ];
 
     fn label(self) -> &'static str {
         match self {
-            Section::Theme => "Theme",
+            Section::General => "General",
+            Section::Appearance => "Appearance",
             Section::Motion => "Motion",
             Section::Playback => "Playback",
+            Section::Audio => "Audio",
             Section::Controls => "Controls",
-            Section::General => "General",
             Section::Account => "Account",
+            Section::Storage => "Cache & Storage",
+            Section::Privacy => "Privacy",
             Section::About => "About",
+        }
+    }
+
+    fn glyph(self) -> Glyph {
+        match self {
+            Section::General => Glyph::Settings,
+            Section::Appearance => Glyph::Palette,
+            Section::Motion => Glyph::Wind,
+            Section::Playback => Glyph::CirclePlay,
+            Section::Audio => Glyph::Headphones,
+            Section::Controls => Glyph::Keyboard,
+            Section::Account => Glyph::User,
+            Section::Storage => Glyph::HardDrive,
+            Section::Privacy => Glyph::Shield,
+            Section::About => Glyph::Info,
         }
     }
 }
@@ -142,6 +173,7 @@ impl Popup {
             cx.notify();
         });
         cx.observe(&account, |_, _, cx| cx.notify()).detach();
+        observe_past(cx);
         let sensitivity = cx.new(|_| SliderState::new().max(100.).step(5.));
         cx.subscribe(&sensitivity, |_, _, event, cx| match event {
             SliderEvent::Change(value) => {
@@ -271,6 +303,7 @@ impl Popup {
                     this.scroll.set_offset(Point::default());
                     cx.notify();
                 }))
+                .child(side_icon(section.glyph()))
                 .child(section.label())
         };
         let groups = Section::ALL.map(|(title, sections)| {
@@ -282,11 +315,19 @@ impl Popup {
         v_flex()
             .flex_none()
             .w(SECTIONS_WIDTH)
-            .gap_4()
-            // The labels line up with the title.
+            .gap_3()
+            // The icons line up with the title.
             .ml(-px(10.))
-            .children(groups)
-            .child(update_button(&self.updates, cx).mt_auto())
+            .child(
+                v_flex()
+                    .id("sections")
+                    .flex_1()
+                    .min_h_0()
+                    .gap_4()
+                    .overflow_y_scroll()
+                    .children(groups),
+            )
+            .child(update_button(&self.updates, cx))
     }
 
     fn render_music_source(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -426,12 +467,15 @@ impl Popup {
 
     fn render_section(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         match self.section {
-            Section::Theme => self.theme.clone().into_any_element(),
+            Section::General => self.render_general(cx).into_any_element(),
+            Section::Appearance => self.theme.clone().into_any_element(),
             Section::Motion => self.render_motion(cx).into_any_element(),
             Section::Playback => self.render_playback(cx).into_any_element(),
+            Section::Audio => self.render_audio(cx).into_any_element(),
             Section::Controls => controls(window, cx).into_any_element(),
-            Section::General => self.render_general(cx).into_any_element(),
             Section::Account => self.profile.clone().into_any_element(),
+            Section::Storage => self.render_storage(cx).into_any_element(),
+            Section::Privacy => self.render_privacy(cx).into_any_element(),
             Section::About => about(cx).into_any_element(),
         }
     }
@@ -476,7 +520,6 @@ impl Popup {
 
     fn render_playback(&self, cx: &Context<Self>) -> Div {
         let settings = get(cx);
-        let source = self.account.read(cx).source();
         let obstacle = self.account.read(cx).obstacle(cx);
         let needs_setup = obstacle == Some(Obstacle::NeedsDownloader);
         let installed = youtube::installed().filter(|_| !needs_setup);
@@ -487,19 +530,24 @@ impl Popup {
             })
             .when_some(installed, |group, installed| {
                 group.child(self.render_downloader(&installed.version, cx))
-            })
-            .child(row(
-                "Pick up where you left off",
-                "Opens with your last song, ready to play",
-                toggle(
-                    "Pick up where you left off",
-                    settings.pick_up_where_left_off,
-                    |settings, on| settings.pick_up_where_left_off = on,
-                ),
-                cx,
-            ));
+            });
+        let transitions = Group::new("Between songs").child(row(
+            "Crossfade",
+            "Fades the end of a song into the next one",
+            choice(
+                [("Off", 0), ("3 s", 3), ("6 s", 6), ("12 s", 12)],
+                settings.crossfade,
+                |settings, seconds| settings.crossfade = seconds,
+            ),
+            cx,
+        ));
+        groups().child(music).child(transitions)
+    }
+
+    fn render_audio(&self, cx: &Context<Self>) -> Div {
+        let settings = get(cx);
         // YouTube has one quality, and says nothing about how loud songs are.
-        let is_spotify = source == MusicSource::Spotify;
+        let is_spotify = self.account.read(cx).source() == MusicSource::Spotify;
         let sound = Group::new("Sound")
             .when(is_spotify, |group| {
                 group
@@ -526,36 +574,27 @@ impl Popup {
                         cx,
                     ))
             })
+            .child(self.equalizer.clone());
+        groups().child(sound)
+    }
+
+    fn render_storage(&self, cx: &Context<Self>) -> Div {
+        let songs = Group::new("Songs")
             .child(row(
-                "Crossfade",
-                "Fades the end of a song into the next one",
+                "Room for saved songs",
+                "1 GB is about 300 songs",
                 choice(
-                    [("Off", 0), ("3 s", 3), ("6 s", 6), ("12 s", 12)],
-                    settings.crossfade,
-                    |settings, seconds| settings.crossfade = seconds,
+                    [("1 GB", 1), ("3 GB", 3), ("10 GB", 10)],
+                    get(cx).saved_songs_gb,
+                    |settings, limit| settings.saved_songs_gb = limit,
                 ),
                 cx,
             ))
-            .child(self.equalizer.clone());
-        let has_saved = (self.saved.as_ref()).is_some_and(|saved| !saved.songs.is_empty());
-        let storage = (source == MusicSource::YouTube || has_saved).then(|| {
-            Group::new("Storage")
-                .child(row(
-                    "Room for saved songs",
-                    "1 GB is about 300 songs",
-                    choice(
-                        [("1 GB", 1), ("3 GB", 3), ("10 GB", 10)],
-                        settings.saved_songs_gb,
-                        |settings, limit| settings.saved_songs_gb = limit,
-                    ),
-                    cx,
-                ))
-                .child(self.render_saved_songs(cx))
-        });
-        groups().child(music).child(sound).children(storage)
+            .child(self.render_saved_songs(cx));
+        groups().child(songs)
     }
 
-    fn render_general(&self, cx: &Context<Self>) -> Div {
+    fn render_privacy(&self, cx: &Context<Self>) -> Div {
         let settings = get(cx);
         let changes = Group::new("Your changes")
             .child(row(
@@ -575,7 +614,12 @@ impl Popup {
             .when(!local::get(cx).is_empty(), |group| {
                 group.child(self.render_local_changes(cx))
             });
-        let app = Group::new("App")
+        groups().child(changes).child(past(cx))
+    }
+
+    fn render_general(&self, cx: &Context<Self>) -> Div {
+        let settings = get(cx);
+        let startup = Group::new("Startup")
             .child(row(
                 "Start on",
                 "The page you see when the app opens",
@@ -591,6 +635,17 @@ impl Popup {
                 cx,
             ))
             .child(row(
+                "Pick up where you left off",
+                "Opens with your last song, ready to play",
+                toggle(
+                    "Pick up where you left off",
+                    settings.pick_up_where_left_off,
+                    |settings, on| settings.pick_up_where_left_off = on,
+                ),
+                cx,
+            ));
+        let files = Group::new("Files")
+            .child(row(
                 "Settings file",
                 "Your editor suggests what to write",
                 Button::new("open-file")
@@ -600,14 +655,14 @@ impl Popup {
                 cx,
             ))
             .child(self.log.clone());
-        groups().child(app).child(changes)
+        groups().child(startup).child(files)
     }
 }
 
 impl Render for Popup {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_sensitivity(window, cx);
-        if self.section == Section::Playback {
+        if self.section == Section::Storage {
             self.follow_usage(window, cx);
         }
         let problem = store::problem(cx).map(|problem| {
@@ -714,6 +769,11 @@ pub(super) fn groups() -> Div {
     v_flex().gap(px(28.))
 }
 
+/// The icon of a button on the left.
+pub(super) fn side_icon(glyph: Glyph) -> Icon {
+    Icon::new(glyph).size(px(16.)).flex_none()
+}
+
 /// One of the buttons on the left.
 pub(super) fn side_button(id: &'static str, label: impl Into<SharedString>, cx: &App) -> Pressable {
     let theme = cx.theme();
@@ -723,7 +783,9 @@ pub(super) fn side_button(id: &'static str, label: impl Into<SharedString>, cx: 
         .flex()
         .items_center()
         .justify_start()
+        .gap_2()
         .w_full()
+        .flex_none()
         .h(px(32.))
         .px(px(10.))
         .rounded(theme.radius)

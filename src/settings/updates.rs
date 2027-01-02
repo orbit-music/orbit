@@ -3,15 +3,12 @@
 use std::time::Duration;
 
 use gpui_kit::{
-    App, Context, Entity, Global, Pixels, Task,
-    base::Button as Pressable,
-    component::{ActiveTheme, Icon},
-    prelude::*,
-    px,
+    App, Context, Entity, Global, Pixels, Task, base::Button as Pressable, component::ActiveTheme,
+    prelude::*, px,
 };
 use tokio::{sync::watch, time::timeout};
 
-use super::popup::side_button;
+use super::popup::{side_button, side_icon};
 use crate::{
     releases::{Problem, Progress, Release, latest},
     spotify::spawn,
@@ -166,11 +163,10 @@ pub fn update_button(updates: &Entity<Updates>, cx: &App) -> Pressable {
     );
     let icon = match ring {
         Some(ring) => ring.size(ICON).flex_none().into_any_element(),
-        None => Icon::new(glyph).size(ICON).flex_none().into_any_element(),
+        None => side_icon(glyph).into_any_element(),
     };
     let updates = updates.clone();
     side_button("updates", label.clone(), cx)
-        .gap_2()
         .when(!is_busy, |this| {
             this.on_click(move |_, _, cx| updates.update(cx, Updates::go_on))
         })

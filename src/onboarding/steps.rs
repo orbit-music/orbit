@@ -281,7 +281,7 @@ fn render_saving(cx: &App) -> Div {
         ],
         row(
             "Not sure yet?",
-            "You can change this in the settings under General",
+            "You can change this in the settings under Privacy",
             div(),
             cx,
         ),

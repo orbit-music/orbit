@@ -7,6 +7,7 @@ mod equalizer;
 mod group;
 mod picture_dialog;
 mod popup;
+mod privacy;
 mod profile;
 mod save_log;
 mod schema;
@@ -18,6 +19,7 @@ mod updates;
 
 pub use group::row;
 pub use popup::{Section, brand, open};
+pub use privacy::keep_past;
 pub use store::{
     Settings, StartPage, SwipeAction, change, get, init, observe, observe_in_view, preview,
 };

@@ -224,7 +224,11 @@ impl SearchPage {
             .update(cx, |field, cx| field.set_value(text, window, cx));
     }
 
-    fn clear_recent(&mut self, cx: &mut Context<Self>) {
+    pub fn recent_count(&self) -> usize {
+        self.recent.searches().len()
+    }
+
+    pub fn clear_recent(&mut self, cx: &mut Context<Self>) {
         let cleared = self.recent.clear();
         cx.notify();
         let this = cx.weak_entity();

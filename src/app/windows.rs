@@ -19,7 +19,7 @@ use crate::{
 
 const WELCOME_SIZE: Size<Pixels> = size(px(680.), px(480.));
 const APP_SIZE: Size<Pixels> = size(px(1200.), px(800.));
-const MIN_APP_SIZE: Size<Pixels> = size(px(860.), px(520.));
+const MIN_APP_SIZE: Size<Pixels> = size(px(860.), px(580.));
 
 /// Keeps the window that fits the [`Stage`], and what outlasts a change of windows.
 struct Windows {

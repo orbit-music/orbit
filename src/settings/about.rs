@@ -32,7 +32,7 @@ pub fn about(cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     v_flex()
         .items_center()
-        .pt(px(40.))
+        .pt(px(88.))
         .text_sm()
         .child(
             Icon::new(Glyph::Logo)

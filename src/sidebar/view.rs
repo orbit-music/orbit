@@ -79,7 +79,7 @@ impl Sidebar {
     fn select(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
         // A popup, so the page behind it stays.
         if page == Page::Settings {
-            settings::open(Section::Theme, self.account.clone(), window, cx);
+            settings::open(Section::General, self.account.clone(), window, cx);
             return;
         }
         self.go_to(page, cx);

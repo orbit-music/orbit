@@ -199,6 +199,7 @@ impl Workspace {
 
         let week_page =
             cx.new(|cx| WeekPage::new(history.clone(), library.clone(), playback.clone(), cx));
+        settings::keep_past(&history, &search_page, cx);
         let history_page =
             cx.new(|cx| HistoryPage::new(history, library.clone(), playback.clone(), cx));
         cx.subscribe(&library, |this, _, Open(collection), cx| {
@@ -448,7 +449,7 @@ impl Workspace {
                 this.update_playback(cx, Playback::toggle_mute);
             }))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
-                settings::open(Section::Theme, this.account.clone(), window, cx);
+                settings::open(Section::General, this.account.clone(), window, cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleLyrics, window, cx| {
                 let open = !this.lyrics.read(cx).is_open();

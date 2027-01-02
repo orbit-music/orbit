@@ -337,6 +337,8 @@ impl Render for Profile {
             Status::SignedIn(user) => self.render_profile(user, window, cx),
             Status::SigningIn { .. } => self.render_signing_in(cx),
             _ => div()
+                // In line with the groups of the other sections.
+                .px(px(4.))
                 .text_sm()
                 .text_color(cx.theme().muted_foreground)
                 .child("Sign in with Spotify to change your profile.")
